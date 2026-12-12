@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime, timedelta
 import json
 from typing import Any, Iterable, Optional
@@ -9,7 +10,7 @@ import uuid
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from .ai_contracts import AI_RESOLVER_TEAMS
 from .database import (
@@ -140,70 +141,62 @@ def ensure_directory_projection(db: Session) -> dict[str, int]:
     """Create missing person attachments without guessing identity links."""
     counts = {"local_people_created": 0, "remote_people_created": 0}
     now = datetime.utcnow()
-    local_user_ids = {
-        row[0] for row in db.query(DirectoryPersonLocalAccountRecord.user_id).all()
-    }
-    for user in db.query(UserRecord).order_by(UserRecord.id).all():
-        if user.id in local_user_ids:
-            continue
-        person = _new_person(db, now=now)
-        db.add(DirectoryPersonLocalAccountRecord(
-            person_id=person.id,
-            user_id=user.id,
-            created_at=now,
-        ))
-        local_user_ids.add(user.id)
-        counts["local_people_created"] += 1
     db.flush()
+    missing_users = select(UserRecord.id).where(
+        ~exists().where(DirectoryPersonLocalAccountRecord.user_id == UserRecord.id)
+    ).order_by(UserRecord.id)
+    for batch in db.scalars(missing_users.execution_options(yield_per=500)).partitions():
+        accounts = [
+            dict(person_id=str(uuid.uuid4()), user_id=user_id, created_at=now)
+            for user_id in batch
+        ]
+        db.execute(DirectoryPersonRecord.__table__.insert(), [
+            dict(id=row["person_id"], created_at=now, updated_at=now) for row in accounts
+        ])
+        db.execute(DirectoryPersonLocalAccountRecord.__table__.insert(), accounts)
+        counts["local_people_created"] += len(accounts)
 
-    local_people = dict(db.query(
-        DirectoryPersonLocalAccountRecord.user_id,
+    missing_identities = select(
+        ExternalUserRecord.id,
+        UserExternalIdentityLinkRecord,
         DirectoryPersonLocalAccountRecord.person_id,
-    ).all())
-    legacy_links = {
-        row.external_user_id: row
-        for row in db.query(UserExternalIdentityLinkRecord).all()
-    }
-    attached = {
-        row[0]
-        for row in db.query(
-            DirectoryPersonExternalIdentityRecord.external_user_id
-        ).all()
-    }
-    for external in db.query(ExternalUserRecord).order_by(
+    ).select_from(ExternalUserRecord).outerjoin(
+        UserExternalIdentityLinkRecord,
+        UserExternalIdentityLinkRecord.external_user_id == ExternalUserRecord.id,
+    ).outerjoin(
+        DirectoryPersonLocalAccountRecord,
+        DirectoryPersonLocalAccountRecord.user_id == UserExternalIdentityLinkRecord.user_id,
+    ).filter(
+        ~exists().where(
+            DirectoryPersonExternalIdentityRecord.external_user_id == ExternalUserRecord.id
+        )
+    ).order_by(
         ExternalUserRecord.binding_id,
         ExternalUserRecord.provider,
         ExternalUserRecord.user_type,
         ExternalUserRecord.external_id,
-    ).all():
-        if external.id in attached:
-            continue
-        legacy = legacy_links.get(external.id)
-        target_person_id = local_people.get(legacy.user_id) if legacy else None
-        if target_person_id:
-            person_id = target_person_id
-            method = "backfill_manual"
-            actor_id = legacy.created_by
-            created_at = legacy.created_at or now
-            updated_at = legacy.updated_at or created_at
-        else:
-            person_id = _new_person(db, now=now).id
-            method = "source"
-            actor_id = None
-            created_at = now
-            updated_at = now
-            counts["remote_people_created"] += 1
-        db.add(DirectoryPersonExternalIdentityRecord(
-            person_id=person_id,
-            external_user_id=external.id,
-            link_method=method,
-            link_state="active",
-            actor_id=actor_id,
-            created_at=created_at,
-            updated_at=updated_at,
-        ))
-        attached.add(external.id)
-    db.flush()
+    )
+    for batch in db.execute(missing_identities.execution_options(yield_per=500)).partitions():
+        people = []
+        attachments = []
+        for external_id, legacy, target_person_id in batch:
+            person_id = target_person_id or str(uuid.uuid4())
+            if not target_person_id:
+                people.append(dict(id=person_id, created_at=now, updated_at=now))
+            created_at = (legacy.created_at or now) if target_person_id else now
+            attachments.append(dict(
+                person_id=person_id,
+                external_user_id=external_id,
+                link_method="backfill_manual" if target_person_id else "source",
+                link_state="active",
+                actor_id=legacy.created_by if target_person_id else None,
+                created_at=created_at,
+                updated_at=(legacy.updated_at or created_at) if target_person_id else now,
+            ))
+        if people:
+            db.execute(DirectoryPersonRecord.__table__.insert(), people)
+        db.execute(DirectoryPersonExternalIdentityRecord.__table__.insert(), attachments)
+        counts["remote_people_created"] += len(people)
     return counts
 
 
@@ -261,35 +254,61 @@ def _person_payload(db: Session, person_id: str) -> dict[str, Any]:
     person = db.get(DirectoryPersonRecord, person_id)
     if person is None or person.state != "active":
         raise DirectoryNotFound("Directory person not found")
-    local_row = db.query(
-        DirectoryPersonLocalAccountRecord,
+    return _person_payloads(db, [person])[0]
+
+
+def _person_payloads(
+    db: Session, people: list[DirectoryPersonRecord],
+) -> list[dict[str, Any]]:
+    if not people:
+        return []
+    ids = [person.id for person in people]
+    local_users = dict(db.query(
+        DirectoryPersonLocalAccountRecord.person_id,
         UserRecord,
     ).join(
-        UserRecord,
-        UserRecord.id == DirectoryPersonLocalAccountRecord.user_id,
-    ).filter(
-        DirectoryPersonLocalAccountRecord.person_id == person_id,
-    ).first()
-    external_rows = db.query(
-        DirectoryPersonExternalIdentityRecord,
-        ExternalUserRecord,
+        UserRecord, UserRecord.id == DirectoryPersonLocalAccountRecord.user_id,
+    ).options(load_only(
+        UserRecord.id, UserRecord.name, UserRecord.email, UserRecord.title,
+        UserRecord.role, UserRecord.is_active,
+    )).filter(DirectoryPersonLocalAccountRecord.person_id.in_(ids)).all())
+    identities = defaultdict(list)
+    for attachment, external in db.query(
+        DirectoryPersonExternalIdentityRecord, ExternalUserRecord,
     ).join(
         ExternalUserRecord,
-        ExternalUserRecord.id
-        == DirectoryPersonExternalIdentityRecord.external_user_id,
-    ).filter(
-        DirectoryPersonExternalIdentityRecord.person_id == person_id,
+        ExternalUserRecord.id == DirectoryPersonExternalIdentityRecord.external_user_id,
+    ).options(load_only(
+        ExternalUserRecord.id, ExternalUserRecord.binding_id, ExternalUserRecord.provider,
+        ExternalUserRecord.external_id, ExternalUserRecord.user_type, ExternalUserRecord.name,
+        ExternalUserRecord.email, ExternalUserRecord.title, ExternalUserRecord.active,
+        ExternalUserRecord.fetched_at,
+    )).filter(
+        DirectoryPersonExternalIdentityRecord.person_id.in_(ids),
     ).order_by(
         ExternalUserRecord.user_type,
         portable_ascii_lower_expression(ExternalUserRecord.name),
         ExternalUserRecord.external_id,
-    ).all()
-    memberships = db.query(DirectoryPersonResolverTeamMappingRecord).filter(
-        DirectoryPersonResolverTeamMappingRecord.person_id == person_id,
-    ).order_by(
-        DirectoryPersonResolverTeamMappingRecord.resolver_group
-    ).all()
-    local_user = local_row[1] if local_row else None
+        ExternalUserRecord.id,
+    ):
+        identities[attachment.person_id].append((attachment, external))
+    groups = defaultdict(list)
+    for membership in db.query(DirectoryPersonResolverTeamMappingRecord).filter(
+        DirectoryPersonResolverTeamMappingRecord.person_id.in_(ids),
+    ).order_by(DirectoryPersonResolverTeamMappingRecord.resolver_group):
+        groups[membership.person_id].append(membership)
+    return [
+        _serialize_person(person, local_users.get(person.id), identities[person.id], groups[person.id])
+        for person in people
+    ]
+
+
+def _serialize_person(
+    person: DirectoryPersonRecord,
+    local_user: Optional[UserRecord],
+    external_rows: list[tuple[DirectoryPersonExternalIdentityRecord, ExternalUserRecord]],
+    memberships: list[DirectoryPersonResolverTeamMappingRecord],
+) -> dict[str, Any]:
     preferred_external = next(
         (external for _attachment, external in external_rows if external.user_type == "agent"),
         external_rows[0][1] if external_rows else None,
@@ -443,15 +462,15 @@ def list_directory_people(
         func.coalesce(local_name, external_name, DirectoryPersonRecord.id)
     )
     total = query.order_by(None).count()
-    ids = [row[0] for row in query.order_by(
+    people = query.with_entities(DirectoryPersonRecord).order_by(
         sort_name.asc(), DirectoryPersonRecord.id.asc()
-    ).offset(offset).limit(limit).all()]
+    ).offset(offset).limit(limit).all()
     return {
-        "items": [_person_payload(db, person_id) for person_id in ids],
+        "items": _person_payloads(db, people),
         "total": total,
         "limit": limit,
         "offset": offset,
-        "has_more": offset + len(ids) < total,
+        "has_more": offset + len(people) < total,
     }
 
 

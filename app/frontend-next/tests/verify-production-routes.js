@@ -3,6 +3,7 @@ const manifest = require("../.next/server/app-paths-manifest.json");
 const requiredRoutes = [
   "/api/[...path]/route",
   "/tickets/[id]/page",
+  "/reports/page",
 ];
 
 const missingRoutes = requiredRoutes.filter((route) => !(route in manifest));

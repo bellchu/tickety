@@ -523,12 +523,10 @@ class DirectoryPersonLocalAccountRecord(Base):
         String,
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     __table_args__ = (
-        UniqueConstraint("person_id", name="uix_directory_person_local_person"),
         UniqueConstraint("user_id", name="uix_directory_person_local_user"),
     )
 

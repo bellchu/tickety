@@ -29,3 +29,10 @@ backups/
 .DS_Store
 ._*
 **/._*
+_cacache/
+_logs/
+_update-notifier-last-checked
+.pytest_cache/
+freshworks-app/
+**/__pycache__/
+**/*.pyc

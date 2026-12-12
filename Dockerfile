@@ -4,11 +4,6 @@ FROM python:3.15.3-slim AS backend
 ARG PIP_VERSION=26.3.1
 ARG SETUPTOOLS_VERSION=84.2.1
 ARG WHEEL_VERSION=0.48.0
-# Same build metadata, surfaced by the backend /version endpoint.
-ARG BUILD_SHA=local
-ARG BUILD_TIME=""
-ENV TICKETY_BUILD_SHA=$BUILD_SHA
-ENV TICKETY_BUILD_TIME=$BUILD_TIME
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 WORKDIR /app
@@ -29,6 +24,10 @@ COPY --chown=tickety:tickety app/backend/ ./app/backend/
 COPY --chown=tickety:tickety migrations/ ./migrations/
 COPY --chown=tickety:tickety alembic.ini ./
 
+ARG BUILD_SHA=local
+ARG BUILD_TIME=""
+ENV TICKETY_BUILD_SHA=$BUILD_SHA
+ENV TICKETY_BUILD_TIME=$BUILD_TIME
 EXPOSE 8000
 USER 10001:10001
 CMD ["uvicorn", "app.backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -36,8 +35,10 @@ CMD ["uvicorn", "app.backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
 # Stage 2: Build Next.js frontend
 FROM node:26.15.0-alpine AS frontend-builder
 ARG NPM_VERSION=12.2.3
-# Build-identifiable version metadata. Passed by deploy.sh from git HEAD +
-# the build timestamp, so the footer can show exactly which image is running.
+WORKDIR /frontend
+COPY app/frontend-next/package.json app/frontend-next/package-lock.json* ./
+RUN npm install --global "npm@$NPM_VERSION" && npm ci && npm ls --all
+COPY app/frontend-next/ ./
 ARG BUILD_SHA=local
 ARG BUILD_TIME=""
 ARG NEXT_PUBLIC_API_URL=http://localhost:8000
@@ -46,10 +47,6 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL
 ENV NEXT_PUBLIC_BUILD_SHA=$BUILD_SHA
 ENV NEXT_PUBLIC_BUILD_TIME=$BUILD_TIME
-WORKDIR /frontend
-COPY app/frontend-next/package.json app/frontend-next/package-lock.json* ./
-RUN npm install --global "npm@$NPM_VERSION" && npm ci && npm ls --all
-COPY app/frontend-next/ ./
 RUN npm run build
 # Compiler caches are build inputs, not runtime assets.
 RUN npm run verify:production-routes && rm -rf .next/cache

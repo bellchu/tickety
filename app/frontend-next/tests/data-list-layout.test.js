@@ -67,7 +67,8 @@ test("ticket queues preserve hierarchy without hiding routing or requester value
 });
 
 test("report charts allocate multi-line labels outside the plotting area", () => {
-  const reports = read("app", "reports", "page.tsx");
+  const page = read("app", "reports", "page.tsx");
+  const reports = read("components", "reports", "ReportCharts.tsx");
   const pageLayout = read("components", "layout", "PageLayout.tsx");
 
   assert.match(reports, /function wrapChartLabel/);
@@ -77,7 +78,8 @@ test("report charts allocate multi-line labels outside the plotting area", () =>
   assert.match(reports, /label="Custom report legend"/);
   assert.ok((reports.match(/isAnimationActive=\{false\}/g) || []).length >= 4);
   assert.doesNotMatch(reports, /<Legend/);
-  assert.match(reports, /<PageFrame width="wide">/);
+  assert.doesNotMatch(page, /from "recharts"/);
+  assert.match(page, /<PageFrame width="wide">/);
   assert.match(pageLayout, /mx-auto min-w-0 w-full/);
 });
 

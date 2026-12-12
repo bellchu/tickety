@@ -353,6 +353,54 @@ class ReportsApiTests(unittest.TestCase):
         self.assertEqual(sla.json()["counts"], [1])
         self.assertEqual(sla.json()["unit"], "percent")
 
+    def test_resolution_series_includes_every_valid_ticket_beyond_export_limit(self):
+        created = self.now - timedelta(days=2)
+        with self.session_factory() as db:
+            for start in range(0, 50_000, 1000):
+                db.execute(TicketRecord.__table__.insert(), [
+                    dict(id=f"large-{i}", subject="Batch", category="Batch",
+                         created_at=created, resolved_at=created + timedelta(hours=2))
+                    for i in range(start, start + 1000)
+                ])
+            db.add_all([
+                TicketRecord(id="older", subject="Older", category="Batch",
+                             created_at=created - timedelta(days=1), resolved_at=created),
+                TicketRecord(id="invalid", subject="Invalid", category="Batch",
+                             created_at=created, resolved_at=created - timedelta(hours=1)),
+            ])
+            db.commit()
+        response = self.client.get("/reports/series", params=self.period(
+            metric="avg_resolution_hours", group_by="category", category="Batch",
+        ))
+        self.assertEqual(response.status_code, 200, response.text)
+        series = response.json()
+        self.assertEqual(series["counts"], [50_001])
+        self.assertEqual(series["values"], [2.0])
+        self.assertFalse(series["truncated"])
+
+    def test_series_group_limits_and_empty_results_for_every_metric(self):
+        with self.session_factory() as db:
+            db.add_all(TicketRecord(
+                id=f"group-{i}", subject="Group", category=f"Group {i}", priority="Batch",
+                status="Open", created_at=self.now - timedelta(days=1),
+                resolved_at=self.now - timedelta(hours=i + 1),
+                resolution_due_at=self.now + timedelta(days=1),
+            ) for i in range(3))
+            db.commit()
+        with patch.object(main, "_REPORT_SERIES_GROUP_LIMIT", 2):
+            for metric in ("ticket_count", "avg_resolution_hours", "sla_compliance"):
+                for priority, total in [("Batch", 3), ("Missing", 0)]:
+                    with self.subTest(metric=metric, priority=priority):
+                        response = self.client.get("/reports/series", params=self.period(
+                            metric=metric, group_by="category", priority=priority,
+                        ))
+                        self.assertEqual(response.status_code, 200, response.text)
+                        data = response.json()
+                        self.assertEqual(data["total_groups"], total)
+                        self.assertEqual(data["truncated"], total > 2)
+                        self.assertEqual(data["labels"], ["Group 0", "Group 1"][:total])
+                        self.assertEqual(data["counts"], [1, 1][:total])
+
     def test_custom_series_rejects_unknown_metric_and_grouping(self):
         invalid_metric = self.client.get(
             "/reports/series",
@@ -453,6 +501,22 @@ class ReportsApiTests(unittest.TestCase):
         self.assertNotIn("other-agent", exported.text)
         self.assertEqual(series.json()["labels"], ["Agent One", "Unassigned"])
         self.assertEqual(series.json()["values"], [2, 1])
+
+    def test_csv_export_preserves_multiline_rows_across_chunks(self):
+        subject = 'Issue, "quoted"\n' + "é" * 1000
+        with self.session_factory() as db:
+            db.add_all(TicketRecord(
+                id=f"csv-{i:03}", subject=subject, category="CSV", created_at=self.now,
+            ) for i in range(150))
+            db.commit()
+        for category, count in [("CSV", 150), ("Missing", 0)]:
+            response = self.client.get("/reports/export", params=self.period(category=category))
+            self.assertEqual(response.status_code, 200, response.text[:200])
+            rows = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+            self.assertEqual([row["Ticket ID"] for row in rows], [
+                f"csv-{i:03}" for i in range(count)
+            ])
+            self.assertTrue(all(row["Subject"] == subject for row in rows))
 
     def test_export_refuses_to_silently_truncate_large_results(self):
         with patch.object(main, "_REPORT_EXPORT_LIMIT", 1):

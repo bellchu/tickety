@@ -7137,11 +7137,10 @@ def _report_resolution_hours_expression(db: Session):
     return extract("epoch", resolved_at - created_at) / 3600.0
 
 
-def _sla_breached_condition(now: datetime, db: Session):
+def _report_past_deadline(now: datetime):
     deadline = _report_sla_deadline_column()
     resolved_at = _report_resolved_at_column()
     return and_(
-        sla_eligible_filter(_terminal_status_names(db)),
         deadline.isnot(None),
         or_(
             and_(resolved_at.isnot(None), resolved_at > deadline),
@@ -7186,6 +7185,8 @@ def _report_ticket_query(db: Session, filters: ReportFilters, user: UserRecord):
         query = query.filter(
             func.lower(TicketRecord.ticket_type) == filters.ticket_type.lower()
         )
+    if not (filters.resolution_state or filters.sla_state):
+        return query
     terminal = _terminal_status_names(db)
     normalized_status = portable_ascii_lower_expression(TicketRecord.status)
     if filters.resolution_state == "resolved":
@@ -7195,9 +7196,9 @@ def _report_ticket_query(db: Session, filters: ReportFilters, user: UserRecord):
     if filters.sla_state:
         eligible = sla_eligible_filter(terminal)
         deadline = _report_sla_deadline_column()
-        breached = _sla_breached_condition(datetime.utcnow(), db)
+        breached = _report_past_deadline(datetime.utcnow())
         if filters.sla_state == "breached":
-            query = query.filter(breached)
+            query = query.filter(eligible, breached)
         elif filters.sla_state == "within_sla":
             query = query.filter(eligible, deadline.isnot(None), ~breached)
         else:
@@ -7205,7 +7206,6 @@ def _report_ticket_query(db: Session, filters: ReportFilters, user: UserRecord):
     return query
 
 
-_REPORT_SERIES_ROW_LIMIT = 50_000
 _REPORT_SERIES_GROUP_LIMIT = 100
 
 
@@ -7259,7 +7259,7 @@ _REPORT_OPTION_LIMIT = 500
 
 
 @app.get("/reports/options")
-async def report_options(
+def report_options(
     db: Session = Depends(get_db),
     user: UserRecord = Depends(get_current_user),
 ):
@@ -7289,7 +7289,9 @@ async def report_options(
     ticket_types, ticket_types_truncated = distinct_values(TicketRecord.ticket_type)
     if (
         PRODUCT_NAME not in sources
-        and query.filter(func.nullif(TicketRecord.external_source, "").is_(None)).first()
+        and query.with_entities(TicketRecord.id).filter(
+            func.nullif(TicketRecord.external_source, "").is_(None)
+        ).first()
     ):
         if len(sources) >= _REPORT_OPTION_LIMIT:
             sources = sources[:_REPORT_OPTION_LIMIT - 1]
@@ -7307,7 +7309,7 @@ async def report_options(
     ).limit(_REPORT_OPTION_LIMIT + 1).all()
     assignees_truncated = len(assignee_page) > _REPORT_OPTION_LIMIT
     assignees = assignee_page[:_REPORT_OPTION_LIMIT]
-    has_unassigned = query.filter(
+    has_unassigned = query.with_entities(TicketRecord.id).filter(
         func.nullif(TicketRecord.assignee_id, "").is_(None),
         func.nullif(TicketRecord.external_assignee_id, "").is_(None),
     ).first() is not None
@@ -7331,7 +7333,7 @@ async def report_options(
 
 
 @app.get("/reports/series")
-async def reports_series(
+def reports_series(
     metric: str = Query(
         default="ticket_count",
         pattern="^(ticket_count|avg_resolution_hours|sla_compliance)$",
@@ -7355,117 +7357,52 @@ async def reports_series(
         group_by,
     )
 
+    sample_count = func.count()
     if metric == "ticket_count":
-        total_groups = int(query.with_entities(
-            func.count(func.distinct(group_expression))
-        ).scalar() or 0)
-        rows = query.with_entities(
-            group_expression.label("group_label"),
-            func.count().label("sample_count"),
-        ).group_by(group_expression).order_by(
-            func.count().desc(),
-            group_expression,
-        ).limit(_REPORT_SERIES_GROUP_LIMIT).all()
-        return {
-            "metric": metric,
-            "group_by": group_by,
-            "labels": [str(row.group_label) for row in rows],
-            "values": [int(row.sample_count) for row in rows],
-            "counts": [int(row.sample_count) for row in rows],
-            "unit": "tickets",
-            "total_groups": total_groups,
-            "truncated": total_groups > len(rows),
-        }
+        value = sample_count
+        unit = "tickets"
+        label_order = [group_expression]
+    elif metric == "avg_resolution_hours":
+        query = query.filter(_report_resolved_at_column() >= _report_created_at_column())
+        value = func.avg(_report_resolution_hours_expression(db))
+        unit = "hours"
+        label_order = [func.lower(group_expression), group_expression]
+    else:
+        query = query.filter(
+            sla_eligible_filter(_terminal_status_names(db)),
+            _report_sla_deadline_column().isnot(None),
+        )
+        compliant = case((_report_past_deadline(datetime.utcnow()), 0), else_=1)
+        value = func.avg(compliant) * 100
+        unit = "percent"
+        label_order = [func.lower(group_expression), group_expression]
 
-    if metric == "avg_resolution_hours":
-        resolved_query = query.filter(_report_resolved_at_column().isnot(None))
-        total_groups = int(resolved_query.with_entities(
-            func.count(func.distinct(group_expression))
-        ).scalar() or 0)
-        rows = resolved_query.with_entities(
-            group_expression.label("group_label"),
-            _report_created_at_column().label("report_created_at"),
-            _report_resolved_at_column().label("report_resolved_at"),
-        ).order_by(
-            _report_date_column(filters).desc(),
-            TicketRecord.id.asc(),
-        ).limit(_REPORT_SERIES_ROW_LIMIT + 1).all()
-        truncated_rows = len(rows) > _REPORT_SERIES_ROW_LIMIT
-        grouped: Dict[str, List[float]] = {}
-        for row in rows[:_REPORT_SERIES_ROW_LIMIT]:
-            if not row.report_created_at or not row.report_resolved_at:
-                continue
-            duration = (
-                row.report_resolved_at - row.report_created_at
-            ).total_seconds() / 3600
-            if duration < 0:
-                continue
-            grouped.setdefault(str(row.group_label), []).append(duration)
-        ordered = sorted(
-            grouped.items(),
-            key=lambda item: (-sum(item[1]) / len(item[1]), item[0].lower()),
-        )[:_REPORT_SERIES_GROUP_LIMIT]
-        return {
-            "metric": metric,
-            "group_by": group_by,
-            "labels": [label for label, _values in ordered],
-            "values": [
-                round(sum(values) / len(values), 1)
-                for _label, values in ordered
-            ],
-            "counts": [len(values) for _label, values in ordered],
-            "unit": "hours",
-            "total_groups": total_groups,
-            "truncated": truncated_rows or total_groups > len(ordered),
-        }
-
-    now = datetime.utcnow()
-    eligible_query = query.filter(
-        sla_eligible_filter(_terminal_status_names(db)),
-        _report_sla_deadline_column().isnot(None),
-    )
-    total_groups = int(eligible_query.with_entities(
-        func.count(func.distinct(group_expression))
-    ).scalar() or 0)
-    rows = eligible_query.with_entities(
+    rows = query.with_entities(
         group_expression.label("group_label"),
-        func.count().label("sample_count"),
-        func.sum(case(
-            (_sla_breached_condition(now, db), 1),
-            else_=0,
-        )).label("breached_count"),
-    ).group_by(group_expression).all()
-    compliance_rows = sorted(
-        (
-            (
-                str(row.group_label),
-                int(row.sample_count),
-                int(row.breached_count or 0),
-            )
-            for row in rows
-        ),
-        key=lambda row: (
-            -round((row[1] - row[2]) / row[1] * 100, 1),
-            row[0].lower(),
-        ),
-    )[:_REPORT_SERIES_GROUP_LIMIT]
+        sample_count.label("sample_count"),
+        value.label("metric_value"),
+        func.count().over().label("total_groups"),
+    ).group_by(group_expression).order_by(
+        value.desc(), *label_order,
+    ).limit(_REPORT_SERIES_GROUP_LIMIT).all()
+    total_groups = int(rows[0].total_groups) if rows else 0
+    counts = [int(row.sample_count) for row in rows]
     return {
         "metric": metric,
         "group_by": group_by,
-        "labels": [label for label, _total, _breached in compliance_rows],
-        "values": [
-            round((total - breached) / total * 100, 1)
-            for _label, total, breached in compliance_rows
+        "labels": [str(row.group_label) for row in rows],
+        "values": counts if unit == "tickets" else [
+            round(float(row.metric_value), 1) for row in rows
         ],
-        "counts": [total for _label, total, _breached in compliance_rows],
-        "unit": "percent",
+        "counts": counts,
+        "unit": unit,
         "total_groups": total_groups,
-        "truncated": total_groups > len(compliance_rows),
+        "truncated": total_groups > len(rows),
     }
 
 
 @app.get("/reports/summary", response_model=ReportSummary)
-async def reports_summary(
+def reports_summary(
     filters: ReportFilters = Depends(_report_filters),
     db: Session = Depends(get_db),
     user: UserRecord = Depends(get_current_user),
@@ -7474,12 +7411,15 @@ async def reports_summary(
     terminal = _terminal_status_names(db)
     query = _report_ticket_query(db, filters, user)
     normalized_status = portable_ascii_lower_expression(TicketRecord.status)
-    total, open_t, resolved, breached, escalated = query.with_entities(
+    valid_duration = _report_resolved_at_column() >= _report_created_at_column()
+    breached_condition = and_(sla_eligible_filter(terminal), _report_past_deadline(now))
+    total, open_t, resolved, breached, escalated, avg_duration = query.with_entities(
         func.count(TicketRecord.id),
         func.sum(case((normalized_status.notin_(terminal), 1), else_=0)),
         func.sum(case((normalized_status.in_(terminal), 1), else_=0)),
-        func.sum(case((_sla_breached_condition(now, db), 1), else_=0)),
+        func.sum(case((breached_condition, 1), else_=0)),
         func.sum(case((normalized_status == "escalated", 1), else_=0)),
+        func.avg(case((valid_duration, _report_resolution_hours_expression(db)))),
     ).one()
     total = int(total or 0)
     open_t = int(open_t or 0)
@@ -7487,15 +7427,6 @@ async def reports_summary(
     breached = int(breached or 0)
     escalated = int(escalated or 0)
 
-    created_at = _report_created_at_column()
-    resolved_at = _report_resolved_at_column()
-    avg_duration = query.with_entities(
-        func.avg(_report_resolution_hours_expression(db))
-    ).filter(
-        created_at.isnot(None),
-        resolved_at.isnot(None),
-        resolved_at >= created_at,
-    ).scalar()
     avg_hours = round(float(avg_duration), 1) if avg_duration is not None else 0.0
 
     escalation_rate = round(escalated / total * 100, 1) if total else 0.0
@@ -7523,7 +7454,7 @@ async def reports_summary(
 
 
 @app.get("/reports/volume")
-async def reports_volume(
+def reports_volume(
     filters: ReportFilters = Depends(_report_filters),
     db: Session = Depends(get_db),
     user: UserRecord = Depends(get_current_user),
@@ -7545,19 +7476,21 @@ async def reports_volume(
 
 
 @app.get("/reports/by-category")
-async def reports_by_category(
+def reports_by_category(
     filters: ReportFilters = Depends(_report_filters),
     db: Session = Depends(get_db),
     user: UserRecord = Depends(require_protected_ai_role("admin", "supervisor")),
 ):
     _reserve_analytics_request(db, user.id)
     query = _report_ticket_query(db, filters, user).filter(TicketRecord.category.isnot(None))
-    total_categories = int(query.with_entities(
-        func.count(func.distinct(TicketRecord.category))
-    ).scalar() or 0)
     rows = query.with_entities(
-        TicketRecord.category, func.count().label("count")
-    ).group_by(TicketRecord.category).order_by(func.count().desc()).limit(100).all()
+        TicketRecord.category,
+        func.count().label("count"),
+        func.count().over().label("total_categories"),
+    ).group_by(TicketRecord.category).order_by(
+        func.count().desc(), TicketRecord.category,
+    ).limit(_REPORT_SERIES_GROUP_LIMIT).all()
+    total_categories = int(rows[0].total_categories) if rows else 0
     return {
         "categories": [r.category for r in rows],
         "counts": [r.count for r in rows],
@@ -7567,7 +7500,7 @@ async def reports_by_category(
 
 
 @app.get("/reports/by-status")
-async def reports_by_status(
+def reports_by_status(
     filters: ReportFilters = Depends(_report_filters),
     db: Session = Depends(get_db),
     user: UserRecord = Depends(get_current_user),
@@ -7579,7 +7512,7 @@ async def reports_by_status(
 
 
 @app.get("/reports/sla-compliance")
-async def reports_sla_compliance(
+def reports_sla_compliance(
     filters: ReportFilters = Depends(_report_filters),
     db: Session = Depends(get_db),
     user: UserRecord = Depends(get_current_user),
@@ -7593,7 +7526,7 @@ async def reports_sla_compliance(
         TicketRecord.priority,
         func.count(TicketRecord.id).label("total"),
         func.sum(case(
-            (_sla_breached_condition(now, db), 1),
+            (_report_past_deadline(now), 1),
             else_=0,
         )).label("breached"),
     ).filter(
@@ -7617,7 +7550,7 @@ async def reports_sla_compliance(
 
 
 @app.get("/reports/resolution-time")
-async def reports_resolution_time(
+def reports_resolution_time(
     filters: ReportFilters = Depends(_report_filters),
     db: Session = Depends(get_db),
     user: UserRecord = Depends(require_protected_ai_role("admin", "supervisor")),
@@ -7628,20 +7561,15 @@ async def reports_resolution_time(
         _report_resolved_at_column().isnot(None),
         TicketRecord.category.isnot(None),
     )
-    total_matching = query.count()
-    created_at = _report_created_at_column()
-    resolved_at = _report_resolved_at_column()
-    valid_query = query.filter(
-        created_at.isnot(None),
-        resolved_at >= created_at,
-    )
-    analyzed_tickets = valid_query.count()
-    total_categories = int(valid_query.with_entities(
-        func.count(func.distinct(TicketRecord.category))
-    ).scalar() or 0)
+    valid_duration = _report_resolved_at_column() >= _report_created_at_column()
+    total_matching, analyzed_tickets = query.with_entities(
+        func.count(),
+        func.count(case((valid_duration, 1))),
+    ).one()
     average_hours = func.avg(_report_resolution_hours_expression(db))
-    rows = valid_query.with_entities(
+    rows = query.filter(valid_duration).with_entities(
         TicketRecord.category,
+        func.count().over().label("total_categories"),
         average_hours.label("avg_hours"),
     ).group_by(
         TicketRecord.category
@@ -7649,6 +7577,7 @@ async def reports_resolution_time(
         average_hours.desc(),
         TicketRecord.category,
     ).limit(_REPORT_SERIES_GROUP_LIMIT).all()
+    total_categories = int(rows[0].total_categories) if rows else 0
     return {
         "categories": [row.category for row in rows],
         "avg_hours": [round(float(row.avg_hours), 1) for row in rows],
@@ -7672,7 +7601,7 @@ def _csv_safe(value: Any) -> str:
 
 
 @app.get("/reports/export")
-async def export_report_csv(
+def export_report_csv(
     filters: ReportFilters = Depends(_report_filters),
     db: Session = Depends(get_db),
     user: UserRecord = Depends(get_current_user),
@@ -7722,15 +7651,14 @@ async def export_report_csv(
         output = io.StringIO()
         writer = csv.writer(output, lineterminator="\r\n")
 
-        def emit(values):
-            writer.writerow([_csv_safe(value) for value in values])
+        def take_chunk():
             content = output.getvalue()
             output.seek(0)
             output.truncate(0)
             return content
 
-        # The BOM keeps UTF-8 category and subject text intact in Excel.
-        yield "\ufeff" + emit([
+        output.write("\ufeff")
+        writer.writerow([
             "Ticket ID", "External ID", "Subject", "Status", "Priority",
             "Category", "Source", "Assignee", "Created at (UTC)",
             "Resolved at (UTC)", "Resolution hours", "SLA due at (UTC)",
@@ -7751,7 +7679,7 @@ async def export_report_csv(
                     or (not row.report_resolved_at and row.report_due_at < now)
                 )
             )
-            yield emit([
+            values = [
                 row.id,
                 row.external_id,
                 row.subject,
@@ -7765,7 +7693,12 @@ async def export_report_csv(
                 resolution_hours,
                 row.report_due_at.isoformat() if row.report_due_at else "",
                 "Yes" if sla_breached else "No",
-            ])
+            ]
+            writer.writerow([_csv_safe(value) for value in values])
+            if output.tell() >= 64 * 1024:
+                yield take_chunk()
+        if output.tell():
+            yield output.getvalue()
 
     filename = f"tickety-ticket-report-{now.strftime('%Y%m%d-%H%M')}.csv"
     return StreamingResponse(

@@ -40,6 +40,34 @@ class DatabaseMigrationTests(unittest.TestCase):
         with engine.connect() as connection:
             return MigrationContext.configure(connection).get_current_revision()
 
+    def test_directory_account_upgrade_retains_both_unique_keys(self):
+        command.upgrade(self.config, "0045")
+        engine = create_engine(self.url)
+        try:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO users (id, name) VALUES ('u1', 'First'), ('u2', 'Second')"
+                ))
+                connection.execute(text(
+                    "INSERT INTO directory_people (id, state, version, created_at, updated_at) "
+                    "VALUES ('p1', 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "('p2', 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ))
+                insert = text(
+                    "INSERT INTO directory_person_local_accounts (person_id, user_id, created_at) "
+                    "VALUES (:person, :account, CURRENT_TIMESTAMP)"
+                )
+                connection.execute(insert, {"person": "p1", "account": "u1"})
+            command.upgrade(self.config, "head")
+            with engine.begin() as connection:
+                for person, account in [("p1", "u2"), ("p2", "u1")]:
+                    with self.assertRaises(IntegrityError), connection.begin_nested():
+                        connection.execute(insert, {"person": person, "account": account})
+                connection.execute(insert, {"person": "p2", "account": "u2"})
+            command.check(self.config)
+        finally:
+            engine.dispose()
+
     def test_source_context_upgrade_rejects_incompatible_existing_columns(self):
         command.upgrade(self.config, "0044")
         engine = create_engine(self.url)

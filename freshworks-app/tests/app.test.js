@@ -104,6 +104,25 @@ test("ticket sidebar creates a scoped session and renders read-only context", as
   expect(document.querySelectorAll("#resolution li")).toHaveLength(2);
 });
 
+test("ticket lookup starts while installation context is pending", async () => {
+  const client = baseClient(null);
+  const installation = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  client.iparams.get.mockImplementation(() => {
+    started.resolve();
+    return installation.promise;
+  });
+  const loaded = loadApp(client);
+  await started.promise;
+  const requested = client.data.get.mock.calls.map(([key]) => key);
+  expect(client.request.invokeTemplate).not.toHaveBeenCalled();
+  installation.resolve(null);
+  await loaded;
+  expect(requested).toContain("ticket");
+  expect(client.request.invokeTemplate).not.toHaveBeenCalled();
+  expect(document.getElementById("error").textContent).toContain("required installation");
+});
+
 test("full page uses workspace context and contains no ticket mutation call", async () => {
   const client = baseClient(null);
   client.data.get.mockImplementation((key) => {

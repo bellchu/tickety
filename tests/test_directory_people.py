@@ -165,6 +165,53 @@ class DirectoryPeopleTests(unittest.TestCase):
             )
             self.assertEqual(db.query(UserRecord).count(), 3)
 
+    def test_projection_batches_preserve_manual_links_and_are_idempotent(self):
+        with self.session_factory() as db:
+            db.add_all(UserRecord(id=f"user-{i}", name=f"User {i}") for i in range(501))
+            db.add_all(ExternalUserRecord(
+                id=f"ext-{i}", provider="freshservice", external_id=f"new-{i}",
+                user_type="agent", name=f"Agent {i}",
+            ) for i in range(502))
+            db.flush()
+            db.add(UserExternalIdentityLinkRecord(
+                user_id="user-500", external_user_id="ext-501", created_by="admin",
+                provider="freshservice", binding_id="legacy",
+            ))
+            self.assertEqual(directory_service.ensure_directory_projection(db), {
+                "local_people_created": 501, "remote_people_created": 501,
+            })
+            self.assertEqual(directory_service.ensure_directory_projection(db), {
+                "local_people_created": 0, "remote_people_created": 0,
+            })
+            person = directory_service.get_directory_person_for_user(db, "user-500")
+            self.assertEqual(len(person["identities"]), 1)
+            self.assertEqual(person["identities"][0]["external_user_id"], "ext-501")
+            self.assertEqual(person["identities"][0]["link_method"], "backfill_manual")
+
+    def test_directory_page_matches_detail_with_constant_query_count(self):
+        with self.session_factory() as db:
+            directory_service.apply_exact_email_links(db, actor_id="admin")
+            db.commit()
+            for limit, offset in [(1, 0), (50, 0), (2, 1), (10, 100)]:
+                with self.subTest(limit=limit, offset=offset):
+                    statements = []
+
+                    def capture(_connection, _cursor, statement, _params, _context, _many):
+                        statements.append(statement)
+
+                    event.listen(self.engine, "before_cursor_execute", capture)
+                    try:
+                        page = directory_service.list_directory_people(
+                            db, active=None, limit=limit, offset=offset,
+                        )
+                    finally:
+                        event.remove(self.engine, "before_cursor_execute", capture)
+                    self.assertEqual(page["total"], 4)
+                    self.assertEqual(len(page["items"]), len(range(4)[offset:offset + limit]))
+                    self.assertLessEqual(len(statements), 5)
+                    for item in page["items"]:
+                        self.assertEqual(item, directory_service.get_directory_person(db, item["id"]))
+
     def test_exact_email_preview_uses_bounded_directory_queries(self):
         selects = []
 

@@ -148,6 +148,7 @@ a commit has been deployed to Dev or production.
 - [Deployment](docs/deployment.md) — Docker Compose and production Kubernetes
 - [Development deployment](docs/dev-deployment.md) — MicroK8s
 - [Database migrations](docs/database-migrations.md)
+- [Performance regression checks](docs/performance-verification.md) — directory, reports, and PostgreSQL fixtures
 - [Requirements gathering](docs/requirements-gathering.md) — business workflow and user guide
 - [Requirements runtime](docs/requirements-runtime.md) — access, capacity, extraction, AI, and audit boundaries
 - [Requirements verification](docs/requirements-verification.md) — regression scenarios and recorded validation limits

@@ -107,17 +107,16 @@
   }
 
   async function buildContext(client) {
-    const values = await Promise.all([
+    const [hostData, userData, iparams, ticket] = await Promise.all([
       client.data.get("currentHost"),
       client.data.get("loggedInUser"),
-      client.iparams.get()
+      client.iparams.get(),
+      readOptionalTicket(client)
     ]);
-    const currentHost = unwrap(values[0], "currentHost");
-    const loggedIn = unwrap(values[1], "loggedInUser");
-    const agent = loggedIn.agent || loggedIn;
-    const iparams = values[2] || {};
-    const ticket = await readOptionalTicket(client);
-    if (!agent || !agent.id || !iparams.binding_id) {
+    const currentHost = unwrap(hostData, "currentHost");
+    const loggedIn = unwrap(userData, "loggedInUser");
+    const agent = loggedIn?.agent || loggedIn;
+    if (!agent || !agent.id || !iparams?.binding_id) {
       throw new Error("Freshworks did not provide the required installation or agent context.");
     }
     return {
