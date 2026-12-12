@@ -63,9 +63,9 @@ done
 
 echo "Checking deployment shell scripts..."
 bash -n   "$ROOT_DIR/deploy.sh"   "$ROOT_DIR/scripts/validate-deployment.sh"   "$ROOT_DIR/scripts/verify-production-target.sh"   "$ROOT_DIR/scripts/deploy-dev-microk8s.sh"   "$ROOT_DIR/scripts/validate-dev-deployment.sh"   "$ROOT_DIR/deploy/dev-microk8s/install-release.sh"   "$ROOT_DIR/deploy/dev-microk8s/remote-release.sh"   "$ROOT_DIR/deploy/dev-microk8s/verify.sh"
-backend_stage_line=$(grep -nF 'FROM python:3.11.16-slim AS backend' \
+backend_stage_line=$(grep -nE '^FROM python:[^ ]+ AS backend$' \
   "$ROOT_DIR/Dockerfile" | cut -d: -f1)
-frontend_builder_line=$(grep -nF 'FROM node:24.19.0-alpine AS frontend-builder' \
+frontend_builder_line=$(grep -nE '^FROM node:[^ ]+ AS frontend-builder$' \
   "$ROOT_DIR/Dockerfile" | cut -d: -f1)
 [[ $backend_stage_line =~ ^[0-9]+$ \
   && $frontend_builder_line =~ ^[0-9]+$ \

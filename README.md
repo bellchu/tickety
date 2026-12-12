@@ -126,7 +126,7 @@ APP_MODE=demo DATABASE_URL=sqlite:// PYTHONPATH=. \
   python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Frontend checks require Node.js 24 or later and npm 12.0.2:
+Frontend checks require Node.js 24 or later and npm 12.2.3:
 
 ```bash
 cd app/frontend-next

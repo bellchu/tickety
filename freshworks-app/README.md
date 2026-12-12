@@ -8,7 +8,7 @@ This read-only Freshworks custom app renders in `service_ticket.ticket_sidebar` 
 - An active Freshservice trial binding and synchronized external user directory.
 - A public HTTPS Tickety OPS Tower API hostname.
 - A random `FRESHWORKS_APP_BOOTSTRAP_SECRET` of at least 32 characters. Configure the same value as the app's secure `bootstrap_secret` installation parameter.
-- Freshworks CLI 10.1.9 and Node.js 24.11.x.
+- Freshworks CLI 10.1.10 and Node.js 24.11.x.
 
 ## Local validation
 

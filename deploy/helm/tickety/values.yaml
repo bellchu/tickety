@@ -110,7 +110,7 @@ postgresql:
   enabled: true
   image:
     repository: pgvector/pgvector
-    tag: pg16
+    tag: 0.8.7-pg16
     pullPolicy: IfNotPresent
   auth:
     username: tickety

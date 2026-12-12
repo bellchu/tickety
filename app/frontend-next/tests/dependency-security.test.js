@@ -4,7 +4,7 @@ const test = require("node:test");
 const packageJson = require("../package.json");
 const packageLock = require("../package-lock.json");
 
-const NANOID_SECURITY_FLOOR = [3, 3, 18];
+const NANOID_SECURITY_FLOOR = [3, 3, 20];
 
 function versionAtLeast(version, floor) {
   const parts = version.split(".").map((part) => Number.parseInt(part, 10));
@@ -15,12 +15,12 @@ function versionAtLeast(version, floor) {
 }
 
 test("nanoid resolution keeps the audited production security floor", () => {
-  assert.equal(packageJson.overrides.nanoid, "^3.3.18");
+  assert.equal(packageJson.overrides.nanoid, "^3.3.20");
 
   const resolved = packageLock.packages["node_modules/nanoid"]?.version;
   assert.ok(resolved, "package-lock.json must resolve nanoid");
   assert.ok(
     versionAtLeast(resolved, NANOID_SECURITY_FLOOR),
-    `nanoid ${resolved} is below the audited 3.3.18 security floor`
+    `nanoid ${resolved} is below the audited 3.3.20 security floor`
   );
 });

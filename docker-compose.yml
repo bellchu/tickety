@@ -2,7 +2,7 @@ name: tickety
 
 services:
   postgres:
-    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.6-pg16}
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg16}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-tickety}
@@ -125,7 +125,7 @@ services:
       start_period: 15s
 
   tunnel-proxy:
-    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    image: ${CADDY_IMAGE:-caddy:2.11.9-alpine}
     restart: unless-stopped
     ports:
       - "127.0.0.1:443:443"

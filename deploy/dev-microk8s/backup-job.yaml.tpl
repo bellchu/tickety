@@ -28,7 +28,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: backup
-          image: pgvector/pgvector:0.8.6-pg16
+          image: pgvector/pgvector:0.8.7-pg16
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
