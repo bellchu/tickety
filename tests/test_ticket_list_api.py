@@ -236,6 +236,26 @@ class TicketListApiTests(unittest.TestCase):
         self.assertEqual(response.json()["inactive_tickets"], 1)
         self.assertEqual(response.json()["active_tickets"], 104)
 
+    def test_updated_sort_matches_public_communication_across_pages(self):
+        with self.session_factory() as db:
+            db.get(TicketRecord, "ticket-100").external_conversation_updated_at = datetime(2026, 1, 2, 10)
+            db.get(TicketRecord, "ticket-001").external_conversation_updated_at = datetime(2026, 1, 2, 9)
+            db.get(TicketRecord, "ticket-104").external_conversation_updated_at = datetime(2025, 12, 1)
+            db.add(TicketCommentRecord(
+                ticket_id="ticket-003", author_name="Agent", body="Internal note",
+                is_private=True, created_at=datetime(2026, 1, 3),
+            ))
+            db.commit()
+
+        rows = []
+        for offset in (0, 2):
+            response = self.client.get("/tickets", params={"sort": "updated", "limit": 2, "offset": offset})
+            self.assertEqual(response.status_code, 200, response.text)
+            rows.extend(response.json())
+        self.assertEqual([row["id"] for row in rows], ["ticket-100", "ticket-001", "ticket-104", "ticket-103"])
+        times = [row["last_communication_at"] for row in rows]
+        self.assertEqual(times, sorted(times, reverse=True))
+
     def test_filters_are_combined_server_side(self):
         response = self.client.get("/tickets", params={
             "status": "Escalated",

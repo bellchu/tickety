@@ -1499,7 +1499,7 @@ function CategorySection() {
   return (
     <SettingsSection title="Ticket Categories" subtitle="Manage the categories available for ticket classification">
       {isLoading ? (
-        <div className="space-y-2">{[1, 2, 3].map(i => <div key={i} className="skeleton h-10 w-full" />)}</div>
+        <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-full" />)}</div>
       ) : (
         <div className="space-y-2">
           {(categories || []).map((cat) => (
@@ -2484,7 +2484,7 @@ function NotificationSection() {
   return (
     <SettingsSection title="Notifications" subtitle="Configure which events trigger alerts and through which channels">
       {isLoading ? (
-        <div className="space-y-2">{[1, 2, 3].map((i) => <div key={i} className="skeleton h-10 w-full" />)}</div>
+        <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
       ) : (
         <div className="space-y-2">
           {(notifs || []).map((n) => (

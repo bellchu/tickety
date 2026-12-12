@@ -1,6 +1,72 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss" source(none);
+@source "../app";
+@source "../components";
+@source "../lib";
+
+@theme inline {
+  --breakpoint-xs: 30rem;
+  --font-sans: var(--font-dm-sans), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: var(--font-dm-sans), "Inter", sans-serif;
+  --font-mono: var(--font-dm-mono), "JetBrains Mono", "SF Mono", "Fira Code", monospace;
+  --color-semantic-primary: var(--color-primary);
+  --color-semantic-primary-hover: var(--color-primary-hover);
+  --color-semantic-success: var(--color-success);
+  --color-semantic-warning: var(--color-warning);
+  --color-semantic-danger: var(--color-danger);
+  --color-semantic-info: var(--color-info);
+  --color-linen-50: #FFFFFF;
+  --color-linen-100: #F8FAFE;
+  --color-linen-200: #F2F4FA;
+  --color-linen-300: #EAEFF7;
+  --color-linen-400: #DDE2EA;
+  --color-linen-500: #C9CDD3;
+  --color-clay-50: #FAF7FE;
+  --color-clay-100: #F2EBFC;
+  --color-clay-200: #E3D2F8;
+  --color-clay-300: #C9A6F2;
+  --color-clay-400: #A773EC;
+  --color-clay-500: #2563EB;
+  --color-clay-600: #7032CC;
+  --color-clay-700: #57229F;
+  --color-clay-800: #3D1871;
+  --color-clay-900: #260D49;
+  --color-moss-400: #46B98C;
+  --color-moss-500: #238D67;
+  --color-moss-600: #187653;
+  --color-amber-400: #F6AB3B;
+  --color-amber-500: #C97700;
+  --color-amber-600: #985C00;
+  --color-rust-400: #E66979;
+  --color-rust-500: #CF3E54;
+  --color-rust-600: #B4233B;
+  --color-ink-400: #626B76;
+  --color-ink-500: #595D66;
+  --color-ink-600: #303037;
+  --color-ink-700: #010D1B;
+  --color-ink-800: #021123;
+  --animate-fade-in: fade-in 0.3s ease-out;
+  --animate-shimmer: shimmer 1.5s infinite;
+
+  @keyframes fade-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes shimmer {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
+  }
+}
+
+@layer base {
+  *, ::before, ::after, ::backdrop, ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+
+  button:enabled, [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
 
 :root {
   --background: #F8FAFE;
@@ -25,7 +91,6 @@
   --fg-muted: #626B76;
   --fg-inverse: #FFFFFF;
 
-  /* Semantic product tokens. Keep component meaning independent from the palette. */
   --color-primary: #7032CC;
   --color-primary-hover: #57229F;
   --color-primary-soft: #F2EBFC;
@@ -82,7 +147,6 @@ body {
   color: var(--fg);
 }
 
-/* A consistent keyboard affordance across native and custom controls. */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -97,20 +161,7 @@ body {
   font-weight: 500;
 }
 
-/* Tickety's accent is reserved for orientation and emphasis. */
 .tickety-accent {
-  background: var(--brand-accent);
-}
-
-.tickety-accent-text {
-  background: var(--brand-accent);
-  background-clip: text;
-  color: transparent;
-  -webkit-background-clip: text;
-}
-
-.tickety-accent-line {
-  height: 2px;
   background: var(--brand-accent);
 }
 
@@ -121,64 +172,16 @@ body {
     var(--background);
 }
 
-/* Product surfaces */
 .card-surface {
   @apply rounded-xl bg-linen-50;
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
 }
 
-/* ═══ KPI display ═══ */
-.kpi-value {
-  @apply text-[1.75rem] leading-none tracking-tight text-ink-700;
-  font-family: var(--font-dm-sans), sans-serif;
-  font-weight: 500;
-}
-
-.kpi-label {
-  @apply text-[11px] font-medium text-ink-400;
-  letter-spacing: 0.03em;
-}
-
-/* ═══ Badge — soft pill ═══ */
 .badge {
   @apply inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-none border;
 }
 
-/* ═══ Buttons — refined ═══ */
-.btn-primary {
-  @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-all;
-  background: var(--brand-accent);
-  color: var(--fg-inverse);
-}
-.btn-primary:hover {
-  filter: saturate(1.12) brightness(0.92);
-}
-.btn-primary:active {
-  @apply scale-[0.98];
-}
-.btn-primary:disabled {
-  @apply opacity-40 cursor-not-allowed;
-  transform: none;
-}
-
-.btn-secondary {
-  @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors;
-  background: var(--surface);
-  color: var(--fg-2);
-  border: 1px solid var(--border);
-}
-.btn-secondary:hover {
-  background: var(--surface-3);
-  color: var(--fg);
-}
-
-/* ═══ Skeleton loader ═══ */
-.skeleton {
-  @apply bg-gradient-to-r from-linen-200 via-linen-300 to-linen-200 bg-[length:200%_100%] animate-shimmer rounded-lg;
-}
-
-/* ═══ Form inputs ═══ */
 .input-base {
   @apply min-w-0 w-full rounded-md px-3 py-2 text-sm transition-colors;
   background: var(--surface);
@@ -191,9 +194,8 @@ textarea.input-base {
   resize: vertical;
 }
 
-/* Search input — space on the left for the magnifying glass icon. */
 .input-search {
-  @apply !pl-9 pr-3;
+  @apply pl-9;
 }
 .input-base::placeholder {
   color: var(--fg-muted);
@@ -215,7 +217,6 @@ textarea.input-base {
   }
 }
 
-/* ═══ Select ═══ */
 select.input-base {
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none'%3E%3Cpath d='M3 4.5l3 3 3-3' stroke='%238A8276' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -224,13 +225,11 @@ select.input-base {
   padding-right: 2rem;
 }
 
-/* ═══ Checkbox ═══ */
 input[type="checkbox"] {
   @apply rounded;
   accent-color: var(--accent);
 }
 
-/* ═══ Scrollbar ═══ */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

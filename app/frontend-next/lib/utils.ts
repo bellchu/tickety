@@ -44,7 +44,7 @@ export function safeExternalUrl(value: string | null | undefined): string | null
   }
 }
 
-export function formatTimeAgo(dateStr: string | null): string {
+export function formatTimeAgo(dateStr: string | null, style: "full" | "relative" = "full"): string {
   if (!dateStr) return "—";
   const date = parseApiDateTime(dateStr);
   if (!date) return "Date unavailable";
@@ -73,6 +73,7 @@ export function formatTimeAgo(dateStr: string | null): string {
     }
   }
 
+  if (style === "relative") return relative;
   const timestamp = formatLocalDateTime(date, {
     year: "numeric",
     month: "short",

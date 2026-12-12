@@ -1,8 +1,8 @@
 # Stage 1: Python backend. Keep this independent stage first so a targeted
 # backend build never executes the frontend toolchain.
-FROM python:3.15.1-slim AS backend
-ARG PIP_VERSION=26.2.1
-ARG SETUPTOOLS_VERSION=84.0.0
+FROM python:3.15.3-slim AS backend
+ARG PIP_VERSION=26.3.1
+ARG SETUPTOOLS_VERSION=84.2.1
 ARG WHEEL_VERSION=0.48.0
 # Same build metadata, surfaced by the backend /version endpoint.
 ARG BUILD_SHA=local
@@ -34,8 +34,8 @@ USER 10001:10001
 CMD ["uvicorn", "app.backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 # Stage 2: Build Next.js frontend
-FROM node:26.13.1-alpine AS frontend-builder
-ARG NPM_VERSION=12.0.2
+FROM node:26.15.0-alpine AS frontend-builder
+ARG NPM_VERSION=12.2.3
 # Build-identifiable version metadata. Passed by deploy.sh from git HEAD +
 # the build timestamp, so the footer can show exactly which image is running.
 ARG BUILD_SHA=local
@@ -56,20 +56,16 @@ RUN npm run verify:production-routes && rm -rf .next/cache
 LABEL com.tickety.build-stage="frontend"
 
 # Stage 3: Frontend runtime (Node)
-FROM node:26.13.1-alpine AS frontend
-ARG NPM_VERSION=12.0.2
+FROM node:26.15.0-alpine AS frontend
+ARG NPM_VERSION=12.2.3
 WORKDIR /app
 COPY --from=frontend-builder /frontend/package.json /frontend/package-lock.json* ./
 RUN npm install --global "npm@$NPM_VERSION" && npm ci --omit=dev && npm ls --omit=dev --all
 COPY --from=frontend-builder /frontend/next.config.js ./
 COPY --from=frontend-builder /frontend/server.js ./
 COPY --from=frontend-builder /frontend/lib/ws-proxy-security.js ./lib/ws-proxy-security.js
-COPY --from=frontend-builder /frontend/tsconfig.json ./
-COPY --from=frontend-builder /frontend/tailwind.config.ts ./
-COPY --from=frontend-builder /frontend/postcss.config.js ./
 # Only Next runtime output needs write access (for regenerated caches).
 COPY --chown=node:node --from=frontend-builder /frontend/.next ./.next
-COPY --from=frontend-builder /frontend/app ./app
 COPY --from=frontend-builder /frontend/public ./public
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0

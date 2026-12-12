@@ -79,7 +79,10 @@ test("dense personal and team routes disclose detail without weakening accessibi
 test("ticket creation remains fail-closed when its access check fails", () => {
   const tickets = read("app", "tickets", "page.tsx");
 
-  assert.match(tickets, /const canCreateTicket = !authQuery\.isError && canCreateTickets/);
-  assert.match(tickets, /Ticket control access could not be verified/);
-  assert.match(tickets, /if \(!canCreateTicket\) setNewTicketOpen\(false\)/);
+  const list = read("components", "ticket", "TicketList.tsx");
+  assert.match(tickets, /const canBulk = !meQuery\.isError && canCreateTickets\(meQuery\.data\)/);
+  assert.match(tickets, /Ticket controls unavailable/);
+  assert.match(tickets, /key=\{JSON\.stringify\(\[account, canBulk\]\)\}/);
+  assert.match(list, /canBulk && <NewTicketModal/);
+  assert.match(list, /const onCreate = canBulk \? .* : undefined/);
 });

@@ -13,7 +13,10 @@ test("desktop ticket columns expose persistent pointer and keyboard resizing", (
   assert.match(source, /onPointerDown=/);
   assert.match(source, /event\.key !== "ArrowLeft"/);
   assert.match(source, /COLUMN_WIDTHS_KEY/);
-  assert.match(source, /localStorage\.setItem\(COLUMN_WIDTHS_KEY/);
+  assert.match(source, /ticketPreferenceKey\(COLUMN_WIDTHS_KEY, account\)/);
+  assert.match(source, /writePreference\(widthsKey, columnWidths\)/);
+  assert.match(source, /setPointerCapture\(event.pointerId\)/);
+  assert.match(source, /onLostPointerCapture=/);
   assert.match(source, /<col style=\{\{ width: columnWidths\.routing \}\} \/>/);
   assert.match(source, /priority: 150/);
   assert.match(source, /label="Priority signal"/);

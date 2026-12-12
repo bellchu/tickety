@@ -1501,18 +1501,6 @@ async def list_tickets(
         TicketRecord.external_created_at,
         TicketRecord.created_at,
     )
-    latest_public_comment = db.query(
-        func.max(TicketCommentRecord.created_at)
-    ).filter(
-        TicketCommentRecord.ticket_id == TicketRecord.id,
-        TicketCommentRecord.is_private.is_(False),
-    ).correlate(TicketRecord).scalar_subquery()
-    last_communication_at = func.coalesce(
-        latest_public_comment,
-        TicketRecord.external_conversation_updated_at,
-        TicketRecord.external_created_at,
-        TicketRecord.created_at,
-    )
     if sort == "oldest":
         q = q.order_by(source_created_at.asc(), TicketRecord.id.asc())
     elif sort in {"priority", "queue"}:
@@ -1526,6 +1514,18 @@ async def list_tickets(
             TicketRecord.id.asc(),
         )
     elif sort == "updated":
+        latest_public_comment = db.query(
+            func.max(TicketCommentRecord.created_at)
+        ).filter(
+            TicketCommentRecord.ticket_id == TicketRecord.id,
+            TicketCommentRecord.is_private.is_(False),
+        ).correlate(TicketRecord).scalar_subquery()
+        latest = func.max if db.get_bind().dialect.name == "sqlite" else func.greatest
+        last_communication_at = latest(
+            source_created_at,
+            func.coalesce(TicketRecord.external_conversation_updated_at, source_created_at),
+            func.coalesce(latest_public_comment, source_created_at),
+        )
         q = q.order_by(last_communication_at.desc(), TicketRecord.id.asc())
     elif sort == "complexity":
         q = q.order_by(TicketRecord.complexity.desc(), source_created_at.desc(), TicketRecord.id.asc())

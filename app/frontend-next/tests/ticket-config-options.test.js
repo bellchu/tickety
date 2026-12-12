@@ -112,8 +112,7 @@ test("core ticket surfaces consume shared config choices and expose a labelled c
   assert.match(modal, /const opening = open && !wasOpen\.current/);
   assert.match(list, /visibleTicketStatusOptions/);
   assert.match(list, /statusOptions\.map/);
-  assert.match(list, /bulkPriorityOptions\.map/);
-  assert.match(list, /const canBulk = !meQuery\.isError && canCreateTickets\(meQuery\.data\)/);
+  assert.match(list, /configuredPriorityOptions\.map/);
   assert.match(detail, /<label htmlFor="ticket-comment-composer"/);
   assert.match(detail, /<textarea\s+id="ticket-comment-composer"/);
 });
