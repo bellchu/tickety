@@ -11,7 +11,7 @@
     "build": "next build --webpack",
     "start": "node server.js",
     "test": "node --test tests/*.test.js",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "typecheck": "next typegen && node node_modules/typescript7/bin/tsc --noEmit",
     "verify:production-routes": "node tests/verify-production-routes.js"
   },
@@ -30,12 +30,17 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@eslint-react/eslint-plugin": "^5.30.9",
+    "@next/eslint-plugin-next": "^16.5.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@typescript-eslint/parser": "^8.75.0",
     "eslint": "^10.16.0",
-    "eslint-config-next": "^16.5.1",
+    "eslint-plugin-import-x": "^4.20.1",
+    "eslint-plugin-jsx-a11y-x": "^0.2.1",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
