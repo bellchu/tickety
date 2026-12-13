@@ -1,0 +1,41 @@
+const { loadPureTs } = require("./helpers/load-pure-ts");
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+
+const { analysisErrorDetails, persistedAnalysisErrorDetails } = loadPureTs("analysis-errors.ts");
+
+test("partial analysis errors identify the failed artifact and safe cause", () => {
+  assert.equal(
+    analysisErrorDetails([{ step: "summary", error: "invalid_output" }]),
+    "Summary: the provider returned an invalid structured response",
+  );
+  assert.equal(
+    analysisErrorDetails([{ step: "resolution", error: "unsafe_output" }]),
+    "Resolution plan: generated advice was withheld by the local safety policy",
+  );
+  assert.equal(
+    analysisErrorDetails([
+      { step: "resolution", error: "provider_unavailable" },
+      { step: "refresh", error: "internal_error" },
+    ]),
+    "Resolution plan: the AI provider was unavailable; Intelligence refresh: an internal processing error occurred",
+  );
+});
+
+test("persisted failure signatures support new and legacy records without exposing raw values", () => {
+  assert.equal(
+    persistedAnalysisErrorDetails("summary:invalid_output,refresh:timeout"),
+    "Summary: the provider returned an invalid structured response; Intelligence refresh: the step timed out",
+  );
+  assert.equal(
+    persistedAnalysisErrorDetails("summary"),
+    "Summary: failed before a safe cause was recorded",
+  );
+  assert.equal(
+    persistedAnalysisErrorDetails("unknown-secret-bearing-value"),
+    "AI pipeline: processing failed",
+  );
+  assert.equal(persistedAnalysisErrorDetails("operator_retry_queue_cleared"), null);
+  assert.equal(persistedAnalysisErrorDetails(null), null);
+});
