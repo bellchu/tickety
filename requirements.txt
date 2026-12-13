@@ -12,5 +12,5 @@ apscheduler
 httpx
 pyjwt[crypto]>=2.13,<3
 tiktoken>=0.14.0,<1
-pypdf>=7.2.0,<8
+pypdf>=7.3.1,<8
 psutil>=7,<8
