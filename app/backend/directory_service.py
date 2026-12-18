@@ -319,10 +319,11 @@ def _serialize_person(
     source_types: list[str] = []
     if local_user:
         source_types.append("local")
-    if any(external.user_type == "agent" for _attachment, external in external_rows):
-        source_types.append("freshservice_agent")
-    if any(external.user_type == "requester" for _attachment, external in external_rows):
-        source_types.append("freshservice_requester")
+    source_types.extend(sorted({
+        f"{external.provider}_{external.user_type}"
+        for _, external in external_rows
+        if external.provider in {"freshservice", "jira"} and external.user_type in {"agent", "requester"}
+    }))
     updated_at = max(
         [person.updated_at]
         + [row.updated_at for row in memberships]

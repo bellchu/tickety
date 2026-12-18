@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from sqlalchemy import (
-    create_engine, Column, String, Text, Integer, DateTime, Boolean, Float,
+    create_engine, Column, String, Text, Integer, DateTime, Boolean, Float, JSON,
     ForeignKey, UniqueConstraint, Index, CheckConstraint, text,
 )
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -1447,9 +1447,40 @@ class SsoTransactionRecord(Base):
     expires_at = Column(DateTime, nullable=False, index=True)
 
 
+class AtlassianSyncRun:
+
+    id = Column(Integer, primary_key=True)
+    scope = Column(String, nullable=False)
+    active_scope = Column(String, unique=True)
+    trigger = Column(String, nullable=False)
+    retry_of = Column(Integer)
+    status = Column(String, nullable=False)
+    started_at = Column(DateTime, nullable=False)
+    finished_at = Column(DateTime)
+    next_run_at = Column(DateTime)
+    retry_after = Column(DateTime)
+    counts = Column(JSON)
+    error = Column(String)
+
+
+class ConfluenceSyncRun(AtlassianSyncRun, Base):
+    __tablename__ = "confluence_sync_runs"
+    __table_args__ = (Index("ix_confluence_scope_run", "scope", "id"),)
+
+
+class JiraSyncRun(AtlassianSyncRun, Base):
+    __tablename__ = "jira_sync_runs"
+    __table_args__ = (Index("ix_jira_scope_run", "scope", "id"),)
+
+
 class KbArticleRecord(Base):
     """Knowledge Base articles."""
     __tablename__ = "kb_articles"
+
+    confluence_scope = Column(String, index=True)
+    confluence_page_id = Column(String)
+    confluence_version = Column(Integer)
+    confluence_state = Column(String)
 
     id = Column(String, primary_key=True)  # uuid
     title = Column(String, nullable=False, index=True)

@@ -665,7 +665,7 @@ class DirectoryPersonOut(BaseModel):
     effective_active: bool
     linked: bool
     source_types: List[Literal[
-        "local", "freshservice_agent", "freshservice_requester"
+        "local", "jira_agent", "jira_requester", "freshservice_agent", "freshservice_requester"
     ]]
     resolver_groups: List[ResolverGroup] = Field(default_factory=list, max_length=15)
     identities: List[DirectoryIdentityOut] = Field(default_factory=list)
@@ -1479,6 +1479,11 @@ class Settings(BaseModel):
     FRESHSERVICE_OAUTH_SCOPES: Optional[str] = None
     FRESHSERVICE_OAUTH_ACCESS_TOKEN: Optional[str] = None
     FRESHSERVICE_OAUTH_REFRESH_TOKEN: Optional[str] = None
+    CONFLUENCE_BASE_URL: Optional[str] = None
+    CONFLUENCE_EMAIL: Optional[str] = None
+    CONFLUENCE_SYNC_ENABLED: Optional[str] = None
+    CONFLUENCE_SPACE_ID: Optional[str] = None
+    CONFLUENCE_API_TOKEN: Optional[str] = None
     JIRA_BASE_URL: Optional[str] = None
     JIRA_EMAIL: Optional[str] = None
     JIRA_API_TOKEN: Optional[str] = None
@@ -1841,6 +1846,8 @@ class AuthResponse(BaseModel):
 
 class KbArticle(BaseModel):
     id: str
+    confluence_state: Optional[str] = None
+    confluence_version: Optional[int] = None
     title: str
     slug: str
     content: str = ""

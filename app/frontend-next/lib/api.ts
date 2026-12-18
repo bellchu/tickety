@@ -762,6 +762,21 @@ export const api = {
     };
   },
   getKbArticle: (id: string) => fetchAPI<import("./types").KbArticle>(`/kb/${id}`),
+  testAtlassianConnection: (
+    product: "jira" | "confluence",
+    payload: { site: string; email: string; target: string; token?: string },
+  ) => fetchAPI<{ site: string; target: string }>(
+    `/admin/settings/atlassian/${product}/test-connection`,
+    { method: "POST", body: JSON.stringify(payload) },
+  ),
+  jiraStatus: () => fetchAPI<import("./types").AtlassianStatus>("/admin/jira/sync"),
+  syncJira: (retryOf?: number) => fetchAPI<import("./types").JiraCounts>(
+    retryOf ? `/admin/jira/sync?retry_of=${retryOf}` : "/admin/jira/sync", { method: "POST" },
+  ),
+  confluenceStatus: () => fetchAPI<import("./types").AtlassianStatus>("/admin/confluence/sync"),
+  importConfluence: (retryOf?: number) => fetchAPI<import("./types").ConfluenceCounts>(
+    retryOf ? `/kb/confluence/import?retry_of=${retryOf}` : "/kb/confluence/import", { method: "POST" },
+  ),
   createKbArticle: (payload: import("./types").KbArticleCreateInput) =>
     fetchAPI<import("./types").KbArticle>("/kb", { method: "POST", body: JSON.stringify(payload) }),
   updateKbArticle: (id: string, payload: Partial<import("./types").KbArticleCreateInput>) =>

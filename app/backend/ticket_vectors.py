@@ -739,20 +739,22 @@ async def upsert_comment_document(db: Session, comment: TicketCommentRecord, for
     return v1_changed or v2_changed
 
 
+def remove_kb_documents(db: Session, article_ids: list[str]) -> None:
+    from .rag.store_v2 import remove_source_chunks
+
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    db.execute(
+        text("DELETE FROM ticket_search_documents WHERE source_type = 'kb_article' AND source_id = ANY(:ids)"),
+        {"ids": article_ids},
+    )
+    remove_source_chunks(db, "kb_article", article_ids)
+
+
 async def upsert_kb_document(db: Session, article: KbArticleRecord, force: bool = False) -> bool:
     if not _kb_article_approved(article):
-        if ticket_vector_store_ready(db):
-            db.execute(
-                text(
-                    "DELETE FROM ticket_search_documents "
-                    "WHERE source_type = 'kb_article' AND source_id = :source_id"
-                ),
-                {"source_id": article.id},
-            )
-            db.commit()
-        from .rag.store_v2 import delete_source_chunks
-
-        delete_source_chunks(db, "kb_article", str(article.id))
+        remove_kb_documents(db, [article.id])
+        db.commit()
         return False
     v1_changed = await _upsert_document(
         db,

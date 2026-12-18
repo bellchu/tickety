@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Collection, Dict, List, Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import httpx
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Path, Request, Response, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
@@ -31,7 +32,7 @@ from .database import (
     UserExternalIdentityLinkRecord, UserExternalIdentityAuditRecord,
     AgentResolverTeamMappingRecord, AgentResolverTeamMappingAuditRecord,
     RoutingRuleRecord, RoutingRuleAuditRecord,
-    AgentTicketStateRecord, SyncStateRecord, SyncAdmissionAuditRecord,
+    AgentTicketStateRecord, SyncStateRecord, SyncAdmissionAuditRecord, JiraSyncRun,
     TicketCommentRecord, TicketCategoryRecord, TicketAuditLogRecord,
     SessionRecord, KbArticleRecord, TicketLinkRecord,
     TicketStatusConfigRecord, TicketPriorityConfigRecord, NotificationConfigRecord,
@@ -177,7 +178,8 @@ from .prompts import (
     RECOGNITIONS, TIER_THRESHOLDS, PRIORITY_POINTS,
     MOMENTUM_BONUS_CAP,
 )
-from .integrations.registry import get_adapter
+from .integrations.registry import get_adapter, configured_provider, provider_scope
+from .integrations import atlassian_connection, atlassian_runs, confluence_runs
 from .integrations.sync import (
     AUTOMATIC_FETCH_DAYS,
     AUTOMATIC_AI_LOOKBACK_DAYS,
@@ -1024,6 +1026,8 @@ async def portal_config():
                 and domain not in PLACEHOLDER_FRESHSERVICE_DOMAINS
             ):
                 support_url = f"https://{domain}/support/home"
+            elif adapter.provider_name == "jira":
+                support_url = f"https://{domain}/jira/projects/{adapter.project_key}"
     return {"mode": mode, "support_url": support_url}
 
 
@@ -6598,6 +6602,32 @@ async def list_kb_articles(
     return articles
 
 
+@app.get("/admin/confluence/sync")
+def confluence_sync_status(
+    db: Session = Depends(get_db),
+    _user: UserRecord = Depends(require_protected_ai_role("admin")),
+):
+    return confluence_runs.sync_status(db)
+
+
+@app.post("/kb/confluence/import")
+async def import_confluence(
+    retry_of: Optional[int] = Query(None, gt=0),
+    db: Session = Depends(get_db),
+    user: UserRecord = Depends(require_protected_ai_role("admin")),
+):
+    try:
+        return await confluence_runs.import_pages(db, user.id, retry_of=retry_of)
+    except atlassian_runs.SyncConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Concurrent knowledge import. Retry from the current drafts.") from None
+    except (httpx.HTTPError, RuntimeError, KeyError, TypeError, ValueError):
+        db.rollback()
+        raise HTTPException(502, "Confluence import failed. Check site, space ID and read access.") from None
+
+
 @app.get("/kb/categories")
 async def list_kb_categories(
     status: str = Query(default="published", pattern="^(published|all)$"),
@@ -6779,6 +6809,8 @@ async def update_kb_article(
             status_code=409,
             detail="Knowledge article changed during review; retry from current draft",
         )
+    if article.confluence_state not in {None, "current"} and target_status != "archived":
+        raise HTTPException(status_code=409, detail="Only a current Confluence revision can be reopened")
     previous_status = article.status
     for field in ["title", "content", "category", "tags", "review_due_at"]:
         if field in supplied:
@@ -6786,8 +6818,8 @@ async def update_kb_article(
     article.status = target_status
     if authoring_changed or (article.author_id is None and target_status != "published"):
         article.author_id = _user.id
-    if payload.title:
-        article.slug = _slugify(payload.title)
+    if "title" in authoring_changed and not article.confluence_scope:
+        article.slug = _slugify(article.title)
     if authoring_changed:
         article.version = (article.version or 1) + 1
     if target_status == "published" and previous_status != "published":
@@ -7944,7 +7976,9 @@ def _binding_or_404(db: Session, binding_id: str) -> IntegrationBindingRecord:
 def _sync_adapter_for_binding(
     db: Session, binding_id: Optional[str]
 ) -> tuple[Any, str]:
-    binding = _binding_or_404(db, binding_id) if binding_id else get_active_binding(db)
+    binding = _binding_or_404(db, binding_id) if binding_id else get_active_binding(
+        db, "jira" if configured_provider() == "jira" else None
+    )
     if binding:
         if binding.state != "active":
             raise HTTPException(status_code=409, detail="Integration binding is not active")
@@ -7952,8 +7986,9 @@ def _sync_adapter_for_binding(
             raise HTTPException(status_code=409, detail="Integration binding has expired")
         return get_adapter(binding=binding), binding.id
     try:
-        return get_adapter(), "legacy"
-    except ValueError as exc:
+        adapter = get_adapter()
+        return adapter, provider_scope(adapter.provider_name)
+    except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
@@ -7966,7 +8001,7 @@ def _automatic_ai_source(
     provider = str(getattr(adapter, "provider_name", "") or "").strip().lower()
     binding = (
         _binding_or_404(db, effective_binding_id)
-        if effective_binding_id != "legacy"
+        if effective_binding_id != "legacy" and provider != "jira"
         else None
     )
     if not provider:
@@ -8010,7 +8045,7 @@ def _validate_automatic_ai_admission(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return
 
-    if provider != "freshservice":
+    if provider not in {"freshservice", "jira"}:
         raise HTTPException(
             status_code=409,
             detail="Automatic AI requires an active external ticket source",
@@ -8022,7 +8057,7 @@ def _validate_automatic_ai_admission(
     if (
         state is None
         or state.last_synced_at is None
-        or state.last_status == "failed"
+        or state.last_status in {"failed", "error"}
     ):
         raise HTTPException(
             status_code=409,
@@ -8051,7 +8086,7 @@ def _record_sync_admission_audit(
         generation=generation,
         details=payload,
     ))
-    if binding_id != "legacy":
+    if binding_id != "legacy" and provider != "jira":
         db.add(IntegrationAuditRecord(
             binding_id=binding_id,
             action=f"automatic_ai_{action}",
@@ -8924,6 +8959,55 @@ def suspend_integration_binding(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return serialize_binding(binding)
 
+@app.post("/admin/settings/atlassian/{product}/test-connection")
+async def test_atlassian_connection(
+    product: atlassian_connection.Product,
+    payload: dict,
+    db: Session = Depends(get_db),
+    user: UserRecord = Depends(require_protected_ai_role("admin")),
+):
+    try:
+        connection = atlassian_connection.connection_from_form(product, payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    _reserve_ai_request(db, user.id, "atlassian_connection_test")
+    try:
+        return await atlassian_connection.check_connection(connection)
+    except atlassian_connection.ConnectionFailure as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+
+
+@app.get("/admin/jira/sync")
+def jira_sync_status(
+    db: Session = Depends(get_db),
+    _user: UserRecord = Depends(require_protected_ai_role("admin")),
+):
+    if configured_provider() != "jira":
+        return {"configured": False, "enabled": False, "history": []}
+    try:
+        adapter = get_adapter()
+        adapter.assert_configured()
+    except (ValueError, RuntimeError):
+        return {"configured": False, "enabled": False, "history": []}
+    return atlassian_runs.run_status(db, JiraSyncRun, adapter.sync_scope)
+
+
+@app.post("/admin/jira/sync")
+def trigger_jira_sync(
+    retry_of: Optional[int] = Query(None, gt=0),
+    db: Session = Depends(get_db),
+    user: UserRecord = Depends(require_protected_ai_role("admin")),
+):
+    adapter, binding_id = _sync_adapter_for_binding(db, None)
+    if adapter.provider_name != "jira":
+        raise HTTPException(409, "Select and save Jira as the ticket provider before syncing.")
+    _reserve_ai_request(db, user.id, "itsm_sync")
+    try:
+        return sync_tickets_from_external(adapter, binding_id=binding_id, retry_of=retry_of)
+    except atlassian_runs.SyncConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @app.post("/admin/sync/trigger")
 def trigger_sync(
     binding_id: Optional[str] = Query(None, max_length=36),
@@ -8932,7 +9016,10 @@ def trigger_sync(
 ):
     _reserve_ai_request(db, user.id, "itsm_sync")
     adapter, effective_binding_id = _sync_adapter_for_binding(db, binding_id)
-    result = sync_tickets_from_external(adapter, binding_id=effective_binding_id)
+    try:
+        result = sync_tickets_from_external(adapter, binding_id=effective_binding_id)
+    except atlassian_runs.SyncConflict as exc:
+        raise HTTPException(409, str(exc)) from None
     return {"status": "completed", "result": result}
 
 
@@ -9616,6 +9703,9 @@ async def oauth_status(
         and domain_configured
         and (oauth_connected or api_key_connected)
     )
+    if provider == "jira":
+        api_key_connected = bool(ad.api_token and ad.email and ad.domain and ad.project_key)
+        integration_connected = api_key_connected
     auth_method = (
         "oauth" if oauth_connected
         else "api_key" if api_key_connected
@@ -10475,13 +10565,10 @@ async def ai_task_status(
         IntegrationBindingRecord.state == "active"
     ).scalar() or 0
     if not active_integration_bindings:
-        # Existing deployments can use the environment-configured Freshservice
-        # source without an IntegrationBindingRecord. A successfully synced
-        # legacy source is still an active admission boundary and must not be
-        # reported as zero while ticket sync is visibly healthy.
+        provider = "jira" if configured_provider() == "jira" else "freshservice"
         active_integration_bindings = db.query(func.count(SyncStateRecord.id)).filter(
-            SyncStateRecord.binding_id == "legacy",
-            SyncStateRecord.provider == "freshservice",
+            SyncStateRecord.binding_id == provider_scope(provider),
+            SyncStateRecord.provider == provider,
             SyncStateRecord.last_synced_at.isnot(None),
             SyncStateRecord.last_status != "failed",
         ).scalar() or 0

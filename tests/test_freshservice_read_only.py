@@ -272,11 +272,11 @@ class FreshserviceReadOnlyContractTests(unittest.TestCase):
             self.assertEqual(registry.configured_provider(), "freshservice")
             self.assertIsInstance(registry.get_adapter(), FreshserviceAdapter)
 
-    def test_production_rejects_non_freshservice_provider(self):
+    def test_production_rejects_standalone_provider(self):
         with (
             patch.dict(
                 "os.environ",
-                {"APP_MODE": "production", "ITSM_PROVIDER": "jira"},
+                {"APP_MODE": "production", "ITSM_PROVIDER": "standalone"},
                 clear=True,
             ),
             patch.dict(registry._ADAPTERS, {}, clear=True),

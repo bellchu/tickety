@@ -406,23 +406,30 @@ def replace_source_chunks(
     return True
 
 
-def delete_source_chunks(db: Session, source_type: str, source_id: str) -> int:
-    if not store_ready(db):
+def remove_source_chunks(db: Session, source_type: str, source_ids: list[str]) -> int:
+    if db.get_bind().dialect.name != "postgresql":
         return 0
     scope = scope_key()
     result = db.execute(text("""
         DELETE FROM ticket_search_chunks_v2
         WHERE scope_key = :scope_key
           AND source_type = :source_type
-          AND source_id = :source_id
+          AND source_id = ANY(:source_ids)
     """), {
         "scope_key": scope,
         "source_type": source_type,
-        "source_id": str(source_id),
+        "source_ids": source_ids,
     })
     count = int(result.rowcount or 0)
     if count:
         _increment_generation(db, scope)
+    return count
+
+
+def delete_source_chunks(db: Session, source_type: str, source_id: str) -> int:
+    if not store_ready(db):
+        return 0
+    count = remove_source_chunks(db, source_type, [str(source_id)])
     db.commit()
     return count
 

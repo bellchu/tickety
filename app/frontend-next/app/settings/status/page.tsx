@@ -229,7 +229,7 @@ export default function AdminStatusPage() {
             title="Ticket synchronization"
             tone={syncQuery.error ? "unavailable" : syncNeedsReview ? "warning" : syncTone(sync?.last_status)}
             status={syncQuery.error ? "Unavailable" : syncNeedsReview ? "Needs attention" : syncLabel(sync?.last_status)}
-            description="Freshservice current, historical, conversation, attachment, and API-budget lanes."
+            description={sync?.provider === "jira" ? "Project issues and comments." : "Freshservice current, historical, conversation, attachment, and API-budget lanes."}
             facts={[
               { label: "Provider", value: sync?.provider || "Not configured" },
               { label: "Last sync", value: sync?.last_synced_at ? formatTimeAgo(sync.last_synced_at) : "Not yet" },
@@ -266,7 +266,7 @@ export default function AdminStatusPage() {
           />
           <StatusCard
             icon={<KeyRound className="h-5 w-5" />}
-            title="Freshservice authentication"
+            title={sync?.provider === "jira" ? "Jira authentication" : "Freshservice authentication"}
             tone={oauthQuery.error ? "unavailable" : oauth?.integration_connected ? "healthy" : oauth ? "warning" : "neutral"}
             status={oauthQuery.error ? "Unavailable" : oauth?.integration_connected ? "Connected" : oauth ? "Authentication required" : "Checking…"}
             description="Effective read-only authentication, including either an API key or OAuth."

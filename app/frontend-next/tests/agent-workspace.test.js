@@ -13,7 +13,7 @@ test("agent workspace exposes the focus folders and provider team inboxes", () =
     assert.match(workspace, new RegExp(label));
   }
   assert.match(workspace, /Next best action/);
-  assert.match(workspace, /Freshservice work identity not linked/);
+  assert.match(workspace, /Provider work identity not linked/);
 });
 
 test("the comprehensive directory is consistently named All Tickets", () => {
@@ -50,7 +50,7 @@ test("agent workspace distinguishes bootstrap failures and only remembers succes
   assert.match(workspace, /bootstrapQuery\.isError \? \(/);
   assert.match(workspace, /Agent workspace identity could not be checked/);
   assert.match(workspace, /bootstrapQuery\.data && !bootstrapQuery\.data\.identity/);
-  assert.match(workspace, /Freshservice work identity not linked/);
+  assert.match(workspace, /Provider work identity not linked/);
   assert.match(workspace, /markingSeen\.current\.add\(ticketId\)/);
   assert.match(workspace, /api\.updateAgentTicketState\(ticketId, \{ mark_seen: true \}\)/);
   assert.match(workspace, /\.then\(\(\) => \{\s*markedSeen\.current\.add\(ticketId\)/);

@@ -2,7 +2,7 @@ import os
 import asyncio
 import threading
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -33,7 +33,8 @@ from .integrations.sync import (
     queue_recent_automatic_ai,
     sync_tickets_from_external,
 )
-from .integrations.registry import configured_provider, get_adapter
+from .integrations import confluence, confluence_runs
+from .integrations.registry import configured_provider, get_adapter, provider_scope
 from .integrations.bindings import expire_due_bindings, get_active_binding
 from .llm_manager import (
     LLMCapacityError,
@@ -618,7 +619,14 @@ def _auto_triage_job():
             db.close()
 
 
-def _sync_job():
+def _scheduled_time(scheduler, job_id: str) -> datetime | None:
+    job = scheduler.get_job(job_id) if scheduler else None
+    if job and job.next_run_time:
+        return job.next_run_time.astimezone(timezone.utc).replace(tzinfo=None)
+    return None
+
+
+def _sync_job(scheduler=None):
     _refresh_admin_settings()
     provider = configured_provider()
     if provider in ("standalone", "none", ""):
@@ -642,11 +650,27 @@ def _sync_job():
         adapter = get_adapter(binding=binding) if binding else get_adapter()
         result = sync_tickets_from_external(
             adapter,
-            binding_id=binding.id if binding else "legacy",
+            scheduled=True,
+            next_run_at=_scheduled_time(scheduler, "sync_job"),
+            binding_id=binding.id if binding else provider_scope(provider),
         )
         print(f"[sync_worker] {adapter.provider_name}: {result}")
     except Exception as e:
         print(f"[sync_worker] error kind={type(e).__name__}")
+
+
+def _confluence_sync_job(scheduler=None):
+    _refresh_admin_settings()
+    if not settings_module.get_bool("CONFLUENCE_SYNC_ENABLED", default=True) or not confluence.configured():
+        return
+    try:
+        with SessionLocal() as db:
+            counts = asyncio.run(confluence_runs.import_pages(
+                db, next_run_at=_scheduled_time(scheduler, "confluence_sync_job"),
+            ))
+        print(f"[sync_worker] confluence: {counts}")
+    except Exception as exc:
+        print(f"[sync_worker] confluence sync failed kind={type(exc).__name__}")
 
 
 def _directory_sync_job():
@@ -670,7 +694,7 @@ def _directory_sync_job():
         adapter = get_adapter(binding=binding) if binding else get_adapter()
         result = asyncio.run(directory_service.run_directory_sync(
             adapter,
-            binding_id=binding.id if binding else "legacy",
+            binding_id=binding.id if binding else provider_scope(provider),
         ))
         print(
             f"[directory_sync_worker] {adapter.provider_name}: "
@@ -704,6 +728,7 @@ def start_sync_worker() -> bool:
             "interval",
             seconds=sync_interval,
             id="sync_job",
+            kwargs={"scheduler": scheduler},
             misfire_grace_time=sync_interval,
             next_run_time=datetime.now(),
             **job_defaults,
@@ -742,6 +767,17 @@ def start_sync_worker() -> bool:
                 next_run_time=datetime.now(),
                 **job_defaults,
             )
+        confluence_interval = _bounded_interval("CONFLUENCE_SYNC_INTERVAL_SECONDS", 900, 60, 86400)
+        scheduler.add_job(
+            _confluence_sync_job,
+            "interval",
+            seconds=confluence_interval,
+            id="confluence_sync_job",
+            kwargs={"scheduler": scheduler},
+            misfire_grace_time=confluence_interval,
+            next_run_time=datetime.now(),
+            **job_defaults,
+        )
         try:
             scheduler.start()
         except Exception:
@@ -777,9 +813,9 @@ def get_sync_status() -> dict:
     db = SessionLocal()
     try:
         expire_due_bindings(db)
-        active_binding = get_active_binding(db)
         current_provider = configured_provider()
-        binding_id = "legacy"
+        active_binding = get_active_binding(db, "jira" if current_provider == "jira" else None)
+        binding_id = provider_scope(current_provider)
         if active_binding:
             current_provider = active_binding.provider
             binding_id = active_binding.id

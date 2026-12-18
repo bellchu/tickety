@@ -23,6 +23,7 @@ import { formatLocalDateTime, parseApiDateTime } from "@/lib/date-time";
 import { formatTimeAgo } from "@/lib/utils";
 import { Alert, Button, ErrorState, Skeleton } from "@/components/ui";
 import { DiagnosticReveal } from "@/components/admin/DiagnosticReveal";
+import { AtlassianSyncPanel } from "@/components/settings/AtlassianSyncPanel";
 import { FetchTicketsModal } from "@/components/ticket/FetchTicketsModal";
 import {
   ContentSurface,
@@ -146,8 +147,8 @@ export default function TicketSyncStatusPage() {
       <PageHeader
         eyebrow="Settings · Ticketing"
         icon={<Activity className="h-5 w-5" />}
-        title="Freshservice sync status"
-        description={`The newest ${status.automatic_fetch_days} days download first. Older history then advances in small background pages, while administrator date-range imports keep an independent cursor.`}
+        title={status.provider === "jira" ? "Jira sync status" : "Freshservice sync status"}
+        description={status.provider === "jira" ? "Project issues and comments are refreshed in order of last update." : `The newest ${status.automatic_fetch_days} days download first. Older history then advances in small background pages, while administrator date-range imports keep an independent cursor.`}
         meta={`Provider: ${status.provider} · checked ${checkedAt}`}
         actions={(
           <>
@@ -170,7 +171,7 @@ export default function TicketSyncStatusPage() {
             >
               Fetch old tickets
             </Button>
-            <Button
+            {status.provider !== "jira" && <Button
               onClick={() => triggerMutation.mutate()}
               disabled={syncBusy}
               pending={triggerMutation.isPending}
@@ -178,7 +179,7 @@ export default function TicketSyncStatusPage() {
               leadingIcon={<Activity className="h-4 w-4" />}
             >
               {syncBusy ? "Sync in progress" : "Run bounded sync"}
-            </Button>
+            </Button>}
           </>
         )}
       />
@@ -205,7 +206,7 @@ export default function TicketSyncStatusPage() {
       )}
       {!status.attachment_storage_configured && status.attachment_pending > 0 && (
         <Alert variant="warning" title="Attachment storage is waiting for configuration">
-          {status.attachment_pending.toLocaleString()} attachment copies are queued. Configure a private Azure Blob container in Advanced Freshservice Sync to begin copying them.
+          {status.attachment_pending.toLocaleString()} attachment copies are queued. Configure a private Azure Blob container in the attachment storage settings to begin copying them.
         </Alert>
       )}
       {status.attachment_errors > 0 && (
@@ -227,6 +228,15 @@ export default function TicketSyncStatusPage() {
         </Alert>
       )}
 
+      {status.provider === "jira" ? (
+        <>
+        <AtlassianSyncPanel provider="Jira" ready dirty={false} />
+        <SummaryStrip label="Jira synchronization overview">
+          <Metric label="Date-range import" value={!status.history_requested_at ? "Not requested" : status.history_complete ? "Complete" : statusLabel(status.last_status)} detail={`${status.history_processed} issues processed`} icon={<Clock3 />} />
+          <Metric label="Local issues" value={status.local_ticket_count.toLocaleString()} detail={`Checks every ${status.sync_interval_seconds} seconds`} icon={<Activity />} />
+        </SummaryStrip>
+        </>
+      ) : <>
       <SummaryStrip label="Ticket synchronization overview">
         <Metric label="Current lane" value={recentRepairPending ? "Repairing operational window" : statusLabel(status.last_status)} detail={recentRepairPending ? `${status.provider_timestamp_repair_processed.toLocaleString()} provider timestamp records repaired` : status.recent_cycle_started_at ? `Page ${status.recent_page} · started ${formatTimeAgo(status.recent_cycle_started_at)}` : status.recent_completed_at ? `Completed ${formatTimeAgo(status.recent_completed_at)}` : `Page ${status.recent_page}`} icon={<Clock3 className="h-4 w-4" />} />
         <Metric label="Background history" value={recentRepairPending ? "Waiting" : status.background_history_complete ? "Complete" : `${status.background_history_processed.toLocaleString()} scanned`} detail={recentRepairPending ? `${status.provider_timestamp_repair_days}-day provider timestamp repair finishes first` : !status.background_history_started_at ? "Starts after the recent lane" : status.background_history_complete ? `${status.background_history_processed.toLocaleString()} scanned · provider inventory exhausted` : `Next page ${status.background_history_page}`} icon={<Database className="h-4 w-4" />} />
@@ -311,6 +321,7 @@ export default function TicketSyncStatusPage() {
           </dl>
         </ContentSurface>
       </div>
+      </>}
       <FetchTicketsModal open={oldTicketFetchOpen} onClose={() => setOldTicketFetchOpen(false)} />
     </PageFrame>
   );

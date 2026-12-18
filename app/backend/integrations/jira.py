@@ -1,12 +1,13 @@
 import base64
 import os
-import urllib.parse
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from typing import List, Optional
 
 import httpx
 
-from ..schema import ExternalTicket, WebhookEvent
+from ..schema import ExternalAttachment, ExternalConversation, ExternalTicket, WebhookEvent
+from .atlassian import cloud_host
 from .base import BaseITSMAdapter
 
 
@@ -30,24 +31,26 @@ class JiraAdapter(BaseITSMAdapter):
     provider_name = "jira"
 
     def __init__(self):
-        self.base_url = self._normalize_base_url(os.getenv("JIRA_BASE_URL") or "https://your-site.atlassian.net")
-        self.email = os.getenv("JIRA_EMAIL", "")
-        self.api_token = os.getenv("JIRA_API_TOKEN", "")
-        self.project_key = self._normalize_optional(os.getenv("JIRA_PROJECT_KEY", ""))
-        self.issue_type = os.getenv("JIRA_ISSUE_TYPE", "Task").strip() or "Task"
+        site = os.getenv("JIRA_BASE_URL", "").strip()
+        self.domain = cloud_host(site) if site else ""
+        self.base_url = f"https://{self.domain}" if self.domain else ""
+        self.email = os.getenv("JIRA_EMAIL", "").strip()
+        self.api_token = os.getenv("JIRA_API_TOKEN", "").strip()
+        self.project_key = os.getenv("JIRA_PROJECT_KEY", "").strip().upper()
+        self.invalid_issues = 0
 
-    @staticmethod
-    def _normalize_base_url(value: str) -> str:
-        value = (value or "").strip().rstrip("/")
-        parsed = urllib.parse.urlparse(value if "://" in value else f"https://{value}")
-        return f"{parsed.scheme}://{parsed.netloc or parsed.path}".rstrip("/")
+    @property
+    def sync_scope(self) -> str:
+        return f"{self.domain}/{self.project_key}"
 
-    @staticmethod
-    def _normalize_optional(value: str) -> str:
-        value = (value or "").strip()
-        if value.lower() in {"your-project-key", "project", "none", "null"}:
-            return ""
-        return value
+    def capability_manifest(self):
+        return {
+            **super().capability_manifest(),
+            "agent.read": {"status": "supported"},
+            "attachment.read": {"status": "supported"},
+            "conversation.read": {"status": "supported"},
+            "webhook.ingest": {"status": "unsupported"},
+        }
 
     def _headers(self) -> dict:
         token = base64.b64encode(f"{self.email}:{self.api_token}".encode("utf-8")).decode("ascii")
@@ -57,17 +60,21 @@ class JiraAdapter(BaseITSMAdapter):
             "Authorization": f"Basic {token}",
         }
 
-    def _assert_configured(self) -> None:
+    def assert_configured(self) -> None:
         missing = [
             name for name, value in (
                 ("JIRA_BASE_URL", self.base_url),
                 ("JIRA_EMAIL", self.email),
+                ("JIRA_PROJECT_KEY", self.project_key),
                 ("JIRA_API_TOKEN", self.api_token),
             )
-            if not value or value == "https://your-site.atlassian.net"
+            if not value
         ]
         if missing:
             raise RuntimeError(f"Missing Jira configuration: {', '.join(missing)}")
+
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", self.project_key):
+            raise ValueError("Invalid Jira project key")
 
     def map_priority(self, external_priority) -> str:
         key = str(external_priority or "").strip().lower()
@@ -91,7 +98,8 @@ class JiraAdapter(BaseITSMAdapter):
         if not value:
             return None
         try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00")).replace(tzinfo=None)
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
         except Exception:
             return None
 
@@ -120,7 +128,7 @@ class JiraAdapter(BaseITSMAdapter):
                     out.append(node["text"])
                 for child in node.get("content") or []:
                     walk(child)
-                if node.get("type") == "paragraph":
+                if node.get("type") in {"paragraph", "heading", "hardBreak", "codeBlock"}:
                     out.append("\n")
             elif isinstance(node, list):
                 for child in node:
@@ -138,11 +146,29 @@ class JiraAdapter(BaseITSMAdapter):
         issuetype = fields.get("issuetype") or {}
         return ExternalTicket(
             external_id=str(raw.get("key") or raw.get("id") or ""),
+            attachments=[
+                ExternalAttachment(
+                    external_id=str(item["id"]),
+                    name=item["filename"],
+                    content_type=item.get("mimeType"),
+                    size=item.get("size"),
+                    download_url=f"{self.base_url}/rest/api/3/attachment/content/{item['id']}",
+                )
+                for item in fields.get("attachment") or []
+                if isinstance(item, dict) and str(item.get("id", "")).isdecimal() and item.get("filename")
+            ],
             subject=fields.get("summary") or "(no summary)",
             description=self.adf_to_text(fields.get("description")),
             reporter=reporter.get("emailAddress") or reporter.get("displayName") or "",
+            requester_id=reporter.get("accountId"),
+            requester_name=reporter.get("displayName"),
+            requester_email=reporter.get("emailAddress"),
+            resolved_at=self._parse_datetime(fields.get("resolutiondate")),
+            external_workspace_id=self.project_key,
+            external_status_code=status.get("id"),
+            external_priority_code=priority.get("id"),
             priority=self.map_priority(priority.get("name")),
-            status=self.map_status(status.get("name")),
+            status="Closed" if (status.get("statusCategory") or {}).get("key") == "done" else self.map_status(status.get("name")),
             assignee_id=assignee.get("accountId"),
             updated_at=self._parse_datetime(fields.get("updated")),
             created_at=self._parse_datetime(fields.get("created")),
@@ -172,19 +198,24 @@ class JiraAdapter(BaseITSMAdapter):
         return await self.fetch_tickets_since(since)
 
     async def fetch_tickets_since(self, since: Optional[datetime], max_pages: Optional[int] = None) -> List[ExternalTicket]:
-        self._assert_configured()
-        project = self.project_key
-        if not project:
-            project = await self.default_project_key()
-        jql = f'project = "{project}"'
+        return await self.fetch_range(since, None, max_pages)
+
+    async def fetch_range(
+        self, since: Optional[datetime], until: Optional[datetime], max_pages: Optional[int] = None
+    ) -> list[ExternalTicket]:
+        self.assert_configured()
+        jql = f'project = "{self.project_key}"'
         if since:
             jql += f' AND updated >= "{since.strftime("%Y-%m-%d %H:%M")}"'
-        jql += " ORDER BY updated ASC"
+        if until:
+            jql += f' AND updated < "{until.strftime("%Y-%m-%d %H:%M")}"'
+        jql += " ORDER BY updated ASC, key ASC"
         pages = max(1, max_pages or 50)
-        return await self.search_issues(jql, max_results=100 * pages, max_pages=pages)
+        return await self.search_issues(jql, max_results=100 * pages, max_pages=pages, require_complete=until is not None)
 
-    async def search_issues(self, jql: str, max_results: int = 100, max_pages: int = 50) -> List[ExternalTicket]:
-        self._assert_configured()
+    async def search_issues(self, jql: str, max_results: int = 100, max_pages: int = 50, *, require_complete=False) -> List[ExternalTicket]:
+        self.assert_configured()
+        self.invalid_issues = 0
         out: list[ExternalTicket] = []
         next_page_token = None
         total_cap = max(1, max_results)
@@ -195,7 +226,11 @@ class JiraAdapter(BaseITSMAdapter):
                 payload = {
                     "jql": jql,
                     "maxResults": min(100, total_cap - len(out)),
-                    "fields": ["summary", "description", "priority", "status", "reporter", "assignee", "updated", "created", "duedate", "issuetype"],
+                    "fields": [
+                        "summary", "description", "priority", "status", "reporter", "assignee",
+                        "updated", "created", "duedate", "issuetype", "resolutiondate",
+                        "comment", "attachment",
+                    ],
                 }
                 if next_page_token:
                     payload["nextPageToken"] = next_page_token
@@ -208,54 +243,94 @@ class JiraAdapter(BaseITSMAdapter):
                 data = resp.json()
                 if not isinstance(data, dict):
                     raise RuntimeError("Jira search response must be an object")
-                issues = data.get("issues", [])
+                issues = data.get("issues")
                 if not isinstance(issues, list):
                     raise RuntimeError("Jira issues must be a list")
-                out.extend(self._parse_issue_batch(issues))
+                comments = {raw.get("key"): (raw.get("fields") or {}).get("comment")
+                            for raw in issues if isinstance(raw, dict) and isinstance(raw.get("fields"), dict)}
+                parsed = self._parse_issue_batch(issues)
+                self.invalid_issues += len(issues) - len(parsed)
+                for ticket in parsed:
+                    batch = comments.get(ticket.external_id)
+                    if batch is not None:
+                        if batch.get("startAt", 0) or batch.get("total") != len(batch["comments"]):
+                            ticket.conversations = await self.fetch_ticket_conversations(ticket.external_id)
+                        else:
+                            ticket.conversations = self._comments(batch["comments"])
+                        for comment in ticket.conversations:
+                            comment.incoming = bool(ticket.requester_id and comment.author_id == ticket.requester_id)
+                        ticket.conversations_loaded = True
+                    out.append(ticket)
                 next_page_token = data.get("nextPageToken")
                 if data.get("isLast") or not next_page_token or not issues:
                     break
                 page += 1
+            else:
+                if require_complete:
+                    raise RuntimeError("Jira range exceeds page limit")
         return out
 
-    async def default_project_key(self) -> str:
-        self._assert_configured()
+    async def download_attachment(self, download_url: str, max_bytes: int) -> bytes:
+        self.assert_configured()
+        prefix = f"{self.base_url}/rest/api/3/attachment/content/"
+        if not download_url.startswith(prefix) or not re.fullmatch(r"[0-9]+", download_url[len(prefix):]):
+            raise ValueError("Invalid Jira attachment URL")
+        content = bytearray()
+        async with httpx.AsyncClient(timeout=120, follow_redirects=False) as client:
+            async with client.stream(
+                "GET", download_url, auth=(self.email, self.api_token), params={"redirect": "false"}
+            ) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes():
+                    if len(content) + len(chunk) > max_bytes:
+                        raise ValueError("attachment_too_large")
+                    content.extend(chunk)
+        return bytes(content)
+
+    def _comments(self, rows: list) -> list[ExternalConversation]:
+        comments = []
+        for row in rows:
+            author = row.get("author") or {}
+            comments.append(ExternalConversation(
+                external_id=str(row["id"]),
+                body=self.adf_to_text(row.get("body")),
+                author_id=author.get("accountId"),
+                author_name=author.get("displayName"),
+                author_email=author.get("emailAddress"),
+                is_private=bool(row.get("visibility")) or row.get("jsdPublic") is False,
+                created_at=self._parse_datetime(row.get("created")),
+                updated_at=self._parse_datetime(row.get("updated")),
+            ))
+        return comments
+
+    async def fetch_ticket_conversations(self, external_id: str, max_pages=None):
+        self.assert_configured()
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*-[0-9]+", external_id):
+            raise ValueError("Invalid Jira issue key")
+        rows = []
         async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.get(
-                f"{self.base_url}/rest/api/3/project/search",
-                headers=self._headers(),
-                params={"maxResults": 1},
-            )
-            resp.raise_for_status()
-            projects = resp.json().get("values") or []
-            if not projects:
-                raise RuntimeError("No Jira projects are visible to this API token")
-            return projects[0]["key"]
+            for _ in range(max_pages or 100):
+                response = await client.get(
+                    f"{self.base_url}/rest/api/3/issue/{external_id}/comment",
+                    headers=self._headers(),
+                    params={"startAt": len(rows), "maxResults": 100},
+                )
+                response.raise_for_status()
+                data = response.json()
+                rows.extend(data["comments"])
+                if len(rows) >= data["total"]:
+                    return self._comments(rows)
+                if not data["comments"]:
+                    break
+        raise RuntimeError("Incomplete Jira comment listing")
 
     async def fetch_agents(self, max_pages: Optional[int] = None) -> List[dict]:
-        self._assert_configured()
-        project = self.project_key
-        if not project:
-            try:
-                project = await self.default_project_key()
-            except Exception:
-                project = ""
-        users: list[dict] = []
-        if project:
-            try:
-                users = await self._fetch_user_pages(
-                    "/rest/api/3/user/assignable/search",
-                    {"project": project},
-                    max_pages=max_pages,
-                )
-            except httpx.HTTPError:
-                users = []
-        if not users:
-            users = await self._fetch_user_pages(
-                "/rest/api/3/users/search",
-                {},
-                max_pages=max_pages,
-            )
+        self.assert_configured()
+        users = await self._fetch_user_pages(
+            "/rest/api/3/user/assignable/search",
+            {"project": self.project_key},
+            max_pages=max_pages,
+        )
         return [self._normalize_agent(u) for u in users]
 
     async def _fetch_user_pages(
@@ -283,7 +358,7 @@ class JiraAdapter(BaseITSMAdapter):
                 resp.raise_for_status()
                 batch = resp.json()
                 if not isinstance(batch, list):
-                    break
+                    raise RuntimeError("Invalid Jira agent response")
                 out.extend(batch)
                 if len(batch) < page_size:
                     break
