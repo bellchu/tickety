@@ -21,11 +21,14 @@ import {
   Power, KeyRound, Link2, SlidersHorizontal,
   Mail, Search, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
+import { AtlassianConnectionTest, useAtlassianTest } from "@/components/settings/AtlassianConnectionTest";
+import { AtlassianSyncPanel } from "@/components/settings/AtlassianSyncPanel";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { Alert, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, ErrorState, IconButton, ListText, Skeleton } from "@/components/ui";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
 const PROVIDER_OPTIONS = [
+  { value: "jira", label: "Jira Cloud", description: "Read-only project sync" },
   { value: "freshservice", label: "Freshservice", description: "Read-only system of record" },
 ];
 
@@ -34,7 +37,7 @@ const PROVIDER_IDS = ["foundry", "custom"] as const;
 const SETTINGS_TABS = [
   { id: "overview", label: "Overview", hash: "settings-status", description: "Readiness and administration entry points" },
   { id: "ai", label: "AI", hash: "settings-ai", description: "Models, global automation switches, and maintenance" },
-  { id: "integrations", label: "Integrations", hash: "settings-ticketing", description: "Freshservice, sync, SLA, and provider identities" },
+  { id: "integrations", label: "Integrations", hash: "settings-ticketing", description: "Ticket sources, Confluence, SLA, and identities" },
   { id: "workspace", label: "Workspace", hash: "settings-workspace", description: "Branding and ticket taxonomy" },
   { id: "email", label: "Email", hash: "settings-email", description: "Outbound delivery and sender identity" },
   { id: "access", label: "Access", hash: "settings-access", description: "Authentication, SSO, users, and roles" },
@@ -222,7 +225,7 @@ export default function SettingsPage() {
     if (data) {
       setForm({
         ...data,
-        ITSM_PROVIDER: "freshservice",
+        ITSM_PROVIDER: data.ITSM_PROVIDER || "freshservice",
       });
       const hasOAuthApp = data.FRESHSERVICE_OAUTH_CLIENT_ID__set || data.FRESHSERVICE_OAUTH_CLIENT_SECRET__set;
       if (data.FRESHSERVICE_OAUTH_ACCESS_TOKEN__set || (!data.FRESHSERVICE_API_KEY__set && hasOAuthApp)) {
@@ -275,15 +278,24 @@ export default function SettingsPage() {
     document.getElementById(`settings-tab-${nextTab.id}`)?.focus();
   };
 
+  const jiraCheck = useAtlassianTest("Jira", form);
+  const confluenceCheck = useAtlassianTest("Confluence", form);
+  const resetChecks = () => {
+    jiraCheck.reset();
+    confluenceCheck.reset();
+  };
+
   const mutation = useMutation({
     mutationFn: api.updateSettings,
     onSuccess: (result) => {
+      resetChecks();
       setForm(result); setSaved(true);
       queryClient.invalidateQueries({ queryKey: ["settings"] });
       queryClient.invalidateQueries({ queryKey: ["llm-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["sync-status"] });
+      queryClient.invalidateQueries({ queryKey: ["confluence-sync"] });
+      queryClient.invalidateQueries({ queryKey: ["jira-sync"] });
       queryClient.invalidateQueries({ queryKey: ["routing", "status"] });
-      setTimeout(() => setSaved(false), 2500);
     },
   });
 
@@ -312,6 +324,9 @@ export default function SettingsPage() {
 
   const handleChange = (key: keyof SettingsType, value: string) => {
     if (mutation.isError) mutation.reset();
+    if (String(key).startsWith("JIRA_")) jiraCheck.reset();
+    if (String(key).startsWith("CONFLUENCE_")) confluenceCheck.reset();
+    setSaved(false);
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -322,7 +337,7 @@ export default function SettingsPage() {
   }, [catalog, form.DEFAULT_MODEL]);
 
   const activeProvider: LlmProvider | undefined = catalog ? (catalog[activeProviderId] as LlmProvider) : undefined;
-  const itProvider = "freshservice";
+  const itProvider = form.ITSM_PROVIDER === "jira" ? "jira" : "freshservice";
   const automationValue = (key: string) => {
     const value = form[key as keyof SettingsType] as string | undefined;
     if (value === "true") return true;
@@ -342,11 +357,13 @@ export default function SettingsPage() {
     form.FRESHSERVICE_DOMAIN?.trim() &&
     freshserviceAuthReady
   );
+  const jiraReady = ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_PROJECT_KEY", "JIRA_API_TOKEN"].every(keyReady);
+  const confluenceReady = ["CONFLUENCE_BASE_URL", "CONFLUENCE_EMAIL", "CONFLUENCE_SPACE_ID", "CONFLUENCE_API_TOKEN"].every(keyReady);
   const isExternalProvider = true;
   const sendgridReady = keyReady("SENDGRID_API_KEY") && Boolean(form.SENDGRID_FROM_EMAIL?.trim());
   const baselineForm = useMemo<SettingsType | null>(() => data ? {
     ...data,
-    ITSM_PROVIDER: "freshservice",
+    ITSM_PROVIDER: data.ITSM_PROVIDER || "freshservice",
   } : null, [data]);
   const isDirty = baselineForm ? JSON.stringify(form) !== JSON.stringify(baselineForm) : false;
 
@@ -714,12 +731,12 @@ export default function SettingsPage() {
         {activeTab === "integrations" && (
         <SettingsTabPanel tab="integrations">
         {/* ═══ Ticketing Mode ═══ */}
-        <SettingsSection id="settings-ticketing" title="Freshservice sidecar" subtitle="Tickety OPS Tower imports Freshservice records for local intelligence and never writes back to the system of record">
+        <SettingsSection id="settings-ticketing" title="Ticket source" subtitle="Tickety imports tickets for local analysis. All ticket changes stay in the source system.">
           <Field label="Provider">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {PROVIDER_OPTIONS.map((provider) => {
                 const selected = itProvider === provider.value;
-                  const ready = freshserviceReady;
+                const ready = provider.value === "jira" ? jiraReady : freshserviceReady;
                 return (
                   <button
                     key={provider.value}
@@ -743,6 +760,26 @@ export default function SettingsPage() {
             </div>
           </Field>
 
+          {itProvider === "jira" && (
+            <>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Atlassian site">
+                <input className="input-base" placeholder="https://team.atlassian.net" value={form.JIRA_BASE_URL || ""} onChange={(e) => handleChange("JIRA_BASE_URL", e.target.value)} />
+              </Field>
+              <Field label="Jira project key">
+                <input className="input-base" value={form.JIRA_PROJECT_KEY || ""} onChange={(e) => handleChange("JIRA_PROJECT_KEY", e.target.value)} />
+              </Field>
+              <Field label="Account email">
+                <input className="input-base" type="email" value={form.JIRA_EMAIL || ""} onChange={(e) => handleChange("JIRA_EMAIL", e.target.value)} />
+              </Field>
+              <Field label="API token" ready={keyReady("JIRA_API_TOKEN")}>
+                <SecretInput value={form.JIRA_API_TOKEN || ""} onChange={(v) => handleChange("JIRA_API_TOKEN", v)} placeholder="Paste API token" />
+              </Field>
+            </div>
+            <AtlassianConnectionTest product="Jira" check={jiraCheck} />
+            <AtlassianSyncPanel provider="Jira" ready={jiraReady} dirty={isDirty} />
+            </>
+          )}
           {itProvider === "freshservice" && (
             <>
             <ConnectionPanel
@@ -861,7 +898,29 @@ export default function SettingsPage() {
 
         </SettingsSection>
 
-        {/* ═══ SLA Targets ═══ */}
+        <SettingsSection title="Confluence Cloud" subtitle="New and updated pages become drafts. Superseded, deleted, and archived pages leave published knowledge.">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Atlassian site">
+                <input className="input-base" placeholder="https://team.atlassian.net" value={form.CONFLUENCE_BASE_URL || ""} onChange={(e) => handleChange("CONFLUENCE_BASE_URL", e.target.value)} />
+              </Field>
+              <Field label="Numeric space ID">
+                <input className="input-base" value={form.CONFLUENCE_SPACE_ID || ""} onChange={(e) => handleChange("CONFLUENCE_SPACE_ID", e.target.value)} />
+              </Field>
+              <Field label="Account email">
+                <input className="input-base" type="email" value={form.CONFLUENCE_EMAIL || ""} onChange={(e) => handleChange("CONFLUENCE_EMAIL", e.target.value)} />
+              </Field>
+              <Field label="API token" ready={keyReady("CONFLUENCE_API_TOKEN")}>
+                <SecretInput value={form.CONFLUENCE_API_TOKEN || ""} onChange={(v) => handleChange("CONFLUENCE_API_TOKEN", v)} placeholder="Paste API token" />
+              </Field>
+            </div>
+          <AtlassianConnectionTest product="Confluence" check={confluenceCheck} />
+          <label className="flex items-center gap-2 text-sm text-ink-700">
+            <input type="checkbox" checked={!["0", "false", "off", "no"].includes((form.CONFLUENCE_SYNC_ENABLED || "true").toLowerCase())}
+              onChange={(event) => handleChange("CONFLUENCE_SYNC_ENABLED", String(event.target.checked))} />
+            Sync automatically on the worker schedule (every 15 minutes by default)
+          </label>
+          <AtlassianSyncPanel provider="Confluence" ready={confluenceReady} dirty={isDirty} />
+        </SettingsSection>
         <SettingsSection title="SLA Targets" subtitle="Set resolution time targets per priority level. Used by SLA clocks and escalation risk scoring.">
           <div className="grid grid-cols-1 gap-4 xs:grid-cols-2 md:grid-cols-4">
             {[["SLA_P1_HOURS", "P1 (Critical)", "4"], ["SLA_P2_HOURS", "P2 (High)", "24"], ["SLA_P3_HOURS", "P3 (Normal)", "72"], ["SLA_P4_HOURS", "P4 (Low)", "168"]].map(([key, label, def]) => (
@@ -1123,7 +1182,7 @@ export default function SettingsPage() {
               <AlertCircle className="w-4 h-4" /> {mutation.error instanceof Error ? mutation.error.message : "Failed to save"}
             </span>
           )}
-          {isDirty && <Button type="button" variant="secondary" disabled={mutation.isPending} onClick={() => { if (baselineForm) setForm(baselineForm); mutation.reset(); setSaved(false); }}>Discard</Button>}
+          {isDirty && <Button type="button" variant="secondary" disabled={mutation.isPending} onClick={() => { if (baselineForm) setForm(baselineForm); resetChecks(); mutation.reset(); setSaved(false); }}>Discard</Button>}
           <Button type="button" onClick={handleSubmit} disabled={!isDirty} pending={mutation.isPending} pendingLabel="Saving…" leadingIcon={<Save className="h-4 w-4" />}>
             Save Changes
           </Button>
@@ -1418,7 +1477,6 @@ function SecretInput({ value, onChange, placeholder, disabled = false }: { value
         value={isMasked ? "" : value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={isMasked ? "•••• stored, type to replace" : placeholder}
-        onFocus={() => { if (isMasked) onChange(""); }}
         className="input-base flex-1"
         disabled={disabled}
       />

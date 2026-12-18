@@ -19,6 +19,7 @@ from ..database import (
     ExternalGroupRecord,
     ExternalTicketContextRecord,
     ExternalUserRecord,
+    JiraSyncRun,
     ProblemTicketLinkRecord,
     SessionLocal,
     SyncStateRecord,
@@ -51,6 +52,7 @@ from ..ai_eligibility import (
 )
 from .. import settings as settings_module
 from .registry import get_adapter
+from .atlassian_runs import SyncConflict, begin_run, finish_run
 
 
 def _enabled_analysis_artifacts(*, downstream_only: bool = False) -> set[str]:
@@ -1498,10 +1500,13 @@ def _confirm_absent_conversations(
     import asyncio
 
     confirmed = asyncio.run(adapter.fetch_ticket_conversations(ext.external_id))
+    if adapter.provider_name == "jira":
+        for comment in confirmed:
+            comment.incoming = bool(ext.requester_id and comment.author_id == ext.requester_id)
     if _conversation_snapshot_signature(confirmed) != _conversation_snapshot_signature(
         ext.conversations
     ):
-        raise RuntimeError("Freshservice conversation confirmation was not stable")
+        raise RuntimeError("Provider conversation confirmation was not stable")
     ext.conversations = confirmed
     return missing
 
@@ -1836,7 +1841,7 @@ def _apply_external_ticket(
         _confirm_absent_conversations(
             db, adapter, ext, binding_id=binding_id
         )
-        if provider.strip().lower() == "freshservice"
+        if provider.strip().lower() in {"freshservice", "jira"}
         else set()
     )
     action, ticket = _upsert_ticket(
@@ -1848,12 +1853,12 @@ def _apply_external_ticket(
         commit_changes=False,
     )
     if ticket is None:
-        if provider.strip().lower() != "freshservice" or before is None:
+        if provider.strip().lower() not in {"freshservice", "jira"} or before is None:
             return action, ticket
         ticket = before
 
     eligible_artifacts: set[str] = set()
-    if provider.strip().lower() == "freshservice":
+    if provider.strip().lower() in {"freshservice", "jira"}:
         _upsert_embedded_external_user(
             db,
             binding_id=binding_id,
@@ -1865,6 +1870,11 @@ def _apply_external_ticket(
             title=ext.requester_title,
         )
         _project_ticket_context(db, ticket, ext, provider)
+        if provider == "jira" and ext.attachments:
+            _upsert_attachment_metadata(
+                db, ticket=ticket, owner_type="ticket",
+                owner_external_id=ext.external_id, attachments=ext.attachments,
+            )
         if before is None or overwrite:
             activity_at = ext.created_at if before is None else ext.updated_at
             _created, eligible = _record_activity(
@@ -2466,7 +2476,7 @@ def _upsert_attachment_metadata(
             stale.updated_at = datetime.utcnow()
 
 
-def _sync_freshservice_attachment_backlog(
+def _sync_attachment_backlog(
     db: Session,
     *,
     adapter,
@@ -2572,7 +2582,7 @@ def _sync_freshservice_attachment_backlog(
                 row.next_attempt_at = None
             errors += 1
             print(
-                "[sync] Freshservice attachment copy failed "
+                f"[sync] {adapter.provider_name} attachment copy failed "
                 f"detail={error_detail}"
             )
         row.updated_at = datetime.utcnow()
@@ -2973,7 +2983,7 @@ def _sync_freshservice_tickets(adapter, *, binding_id: str) -> dict:
             pause_for_budget = adapter.should_pause_requests()
 
         if not pause_for_budget and not result["errors"]:
-            stored, attachment_errors = _sync_freshservice_attachment_backlog(
+            stored, attachment_errors = _sync_attachment_backlog(
                 db,
                 adapter=adapter,
                 binding_id=binding_id,
@@ -3057,7 +3067,10 @@ def _sync_freshservice_tickets(adapter, *, binding_id: str) -> dict:
     return result
 
 
-def sync_tickets_from_external(adapter=None, *, binding_id: str = "legacy") -> dict:
+def sync_tickets_from_external(
+    adapter=None, *, binding_id: str = "legacy", scheduled: bool = False,
+    next_run_at: datetime | None = None, retry_of: int | None = None,
+) -> dict:
     adapter = adapter or get_adapter()
     if (
         adapter.provider_name.strip().lower() == "freshservice"
@@ -3065,14 +3078,25 @@ def sync_tickets_from_external(adapter=None, *, binding_id: str = "legacy") -> d
         and hasattr(adapter, "rate_limit_snapshot")
     ):
         return _sync_freshservice_tickets(adapter, binding_id=binding_id)
-    return _sync_tickets_legacy(adapter, binding_id=binding_id)
+    return _sync_tickets_legacy(
+        adapter, binding_id=binding_id, scheduled=scheduled, next_run_at=next_run_at, retry_of=retry_of,
+    )
 
 
-def _sync_tickets_legacy(adapter=None, *, binding_id: str = "legacy") -> dict:
-    adapter = adapter or get_adapter()
+def _sync_tickets_legacy(
+    adapter, *, binding_id: str, scheduled: bool, next_run_at: datetime | None, retry_of: int | None,
+) -> dict:
     db: Session = SessionLocal()
     result = {"new": 0, "updated": 0, "errors": 0}
+    run_id = None
+    jira = adapter.provider_name == "jira"
     try:
+        if jira:
+            run_id = begin_run(
+                db, JiraSyncRun, adapter.sync_scope, scheduled=scheduled,
+                next_run_at=next_run_at, retry_of=retry_of,
+            )
+            result.update(scanned=0, unchanged=0, invalid=0, attachments=0, attachment_errors=0)
         sync_state = db.query(SyncStateRecord).filter(
             SyncStateRecord.binding_id == binding_id,
             SyncStateRecord.provider == adapter.provider_name
@@ -3092,15 +3116,23 @@ def _sync_tickets_legacy(adapter=None, *, binding_id: str = "legacy") -> dict:
         sync_state.last_error = None
         db.commit()
 
-        import asyncio
-        # run in a fresh event loop — this runs inside an APScheduler
-        # ThreadPoolExecutor thread which has no running loop, so
-        # asyncio.get_event_loop() raises "There is no current event loop
-        # in thread". asyncio.run() creates/closes a loop per call.
-        tickets: List[ExternalTicket] = asyncio.run(
-            adapter.fetch_new_tickets(since=since)
-        )
+        history = jira and sync_state.history_requested_at is not None and not sync_state.history_complete
+        if jira:
+            if retry_of:
+                previous = db.get(JiraSyncRun, retry_of)
+                if previous.counts and "historical" in previous.counts:
+                    history = history and bool(previous.counts["historical"])
+            result["historical"] = int(history)
+        if history:
+            tickets = asyncio.run(adapter.fetch_range(
+                sync_state.history_since_at, sync_state.history_until_at
+            ))
+        else:
+            tickets = asyncio.run(adapter.fetch_new_tickets(since=since))
 
+        if jira:
+            result["invalid"] = adapter.invalid_issues
+            result["scanned"] = len(tickets) + adapter.invalid_issues
         max_persisted_updated_at = None
         for ext in tickets:
             try:
@@ -3116,6 +3148,8 @@ def _sync_tickets_legacy(adapter=None, *, binding_id: str = "legacy") -> dict:
                     result["new"] += 1
                 elif action == "updated":
                     result["updated"] += 1
+                elif jira:
+                    result["unchanged"] += 1
                 if ticket and ext.updated_at:
                     max_persisted_updated_at = max(max_persisted_updated_at or ext.updated_at, ext.updated_at)
             except Exception as e:
@@ -3127,20 +3161,42 @@ def _sync_tickets_legacy(adapter=None, *, binding_id: str = "legacy") -> dict:
                 db.rollback()
                 result["errors"] += 1
 
-        if result["errors"]:
+        if jira:
+            result["attachments"], result["attachment_errors"] = _sync_attachment_backlog(
+                db, adapter=adapter, binding_id=binding_id, limit=2
+            )
+        if result["errors"] or result.get("invalid"):
             sync_state.last_status = "error"
             sync_state.last_error = "One or more tickets failed to persist; cursor not advanced"
         else:
-            if max_persisted_updated_at:
+            if history:
+                sync_state.history_complete = True
+                sync_state.history_processed = len(tickets)
+            elif max_persisted_updated_at:
                 sync_state.last_synced_at = max_persisted_updated_at - timedelta(seconds=5)
             elif not tickets:
                 sync_state.last_synced_at = datetime.utcnow()
             sync_state.last_status = "success"
             sync_state.last_error = None
         sync_state.total_synced += result["new"] + result["updated"]
+        if run_id is not None:
+            warnings = []
+            if result["errors"]:
+                warnings.append("Some issues could not be saved. The sync cursor was preserved.")
+            if result["invalid"]:
+                warnings.append("Jira returned invalid issues. Check source fields before retrying.")
+            if result["attachment_errors"]:
+                warnings.append("Attachment copies failed. Check storage and the attachment retry schedule.")
+            finish_run(db, JiraSyncRun, run_id, counts=result, warning=" ".join(warnings) or None)
         db.commit()
 
+    except SyncConflict:
+        db.rollback()
+        raise
     except Exception as e:
+        if jira and run_id is None:
+            raise
+        result["errors"] += 1
         # The failed operation may have left the session in SQLAlchemy's
         # pending-rollback state.  Clear it before looking up the sync state;
         # otherwise the error-reporting query itself can mask the original
@@ -3151,10 +3207,12 @@ def _sync_tickets_legacy(adapter=None, *, binding_id: str = "legacy") -> dict:
                 SyncStateRecord.binding_id == binding_id,
                 SyncStateRecord.provider == adapter.provider_name
             ).first()
+            if run_id is not None:
+                finish_run(db, JiraSyncRun, run_id, counts=result, failure=e)
             if sync_state:
                 sync_state.last_status = "error"
                 sync_state.last_error = f"sync_failed:{type(e).__name__}"
-                db.commit()
+            db.commit()
         except Exception as state_exc:
             # Preserve the initiating failure in logs even when the database
             # is unavailable for the best-effort status update.
@@ -3166,7 +3224,6 @@ def _sync_tickets_legacy(adapter=None, *, binding_id: str = "legacy") -> dict:
                 "[sync] failed to record fatal sync state "
                 f"original={type(e).__name__} state_update={type(state_exc).__name__}"
             )
-        result["errors"] += 1
         print(f"[sync] fatal error kind={type(e).__name__}")
     finally:
         db.close()

@@ -62,7 +62,12 @@ class SyncWorkerLifecycleTests(unittest.TestCase):
             self.assertFalse(sync_worker.start_sync_worker())
             scheduler_class.assert_called_once_with(daemon=True)
             first_scheduler.start.assert_called_once_with()
-            self.assertEqual(first_scheduler.add_job.call_count, 3)
+            self.assertEqual(first_scheduler.add_job.call_count, 4)
+            confluence_job = first_scheduler.add_job.call_args_list[3]
+            self.assertIs(confluence_job.args[0], sync_worker._confluence_sync_job)
+            self.assertEqual(confluence_job.kwargs["seconds"], 900)
+            self.assertEqual(confluence_job.kwargs["max_instances"], 1)
+            self.assertTrue(confluence_job.kwargs["coalesce"])
 
             sync_job = first_scheduler.add_job.call_args_list[0]
             self.assertEqual(sync_job.kwargs["seconds"], 10)
@@ -107,7 +112,7 @@ class SyncWorkerLifecycleTests(unittest.TestCase):
             patch.object(sync_worker, "BackgroundScheduler", return_value=scheduler),
         ):
             self.assertTrue(sync_worker.start_sync_worker())
-            self.assertEqual(scheduler.add_job.call_count, 4)
+            self.assertEqual(scheduler.add_job.call_count, 5)
             directory_job = scheduler.add_job.call_args_list[3]
             self.assertIs(directory_job.args[0], sync_worker._directory_sync_job)
             self.assertEqual(directory_job.kwargs["id"], "directory_sync_job")

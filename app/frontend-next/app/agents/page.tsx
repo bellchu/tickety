@@ -127,14 +127,14 @@ export default function AgentsPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] });
       setLinking(null);
-      setNotice("Freshservice work identity linked. Personal and team inboxes will use provider-authoritative assignment.");
+      setNotice("Provider work identity linked. Personal and team inboxes will use provider-authoritative assignment.");
     },
   });
   const deleteIdentityMutation = useMutation({
     mutationFn: ({ userId, linkId }: { userId: string; linkId: number }) => api.deleteAgentIdentityLink(userId, linkId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] });
-      setNotice("Freshservice work identity unlinked.");
+      setNotice("Provider work identity unlinked.");
     },
   });
 
@@ -335,14 +335,14 @@ function WorkIdentityDialog({ user, existingLinks, allLinks, onOpenChange, onSub
   const claimedByOther = new Set(allLinks.filter((link) => link.user_id !== user?.id).map((link) => link.external_user_id));
   const choices = (externalQuery.data?.users || []).filter((external) => external.active && !claimedByOther.has(external.id));
   const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
-  return <Dialog key={user?.id || "closed"} open={Boolean(user)} onOpenChange={onOpenChange} title="Link Freshservice work identity" description={`Map ${user?.name || "this user"} to an explicit provider agent identity. Tickety OPS Tower never guesses this mapping from email.`} dismissible={!pending} closeOnBackdrop={!pending} footer={<><Button variant="secondary" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!selected || pending} pending={pending} pendingLabel="Linking…" onClick={() => onSubmit(selected)}>Link identity</Button></>}>
+  return <Dialog key={user?.id || "closed"} open={Boolean(user)} onOpenChange={onOpenChange} title="Link Provider work identity" description={`Map ${user?.name || "this user"} to an explicit provider agent identity. Tickety OPS Tower never guesses this mapping from email.`} dismissible={!pending} closeOnBackdrop={!pending} footer={<><Button variant="secondary" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!selected || pending} pending={pending} pendingLabel="Linking…" onClick={() => onSubmit(selected)}>Link identity</Button></>}>
     <div className="space-y-4">
       {errorMessage && <Alert variant="danger" title="Identity was not changed">{errorMessage}</Alert>}
       {existingLinks.length > 0 && <section><p className="text-xs font-semibold text-ink-600">Current mappings</p><div className="mt-2 space-y-2">{existingLinks.map((link) => <div key={link.id} className="flex items-center justify-between gap-3 rounded-lg border border-linen-300 bg-linen-100 px-3 py-2"><WorkIdentity links={[link]} /><IconButton size="sm" variant="ghost" disabled={pending} aria-label={`Unlink ${link.external_name}`} icon={<Unlink className="h-4 w-4" />} onClick={() => onUnlink(link.id)} /></div>)}</div></section>}
-      <Field label="Search provider agents" hint="Search the full synchronized directory by name, email, or provider ID."><span className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" /><input type="search" className="input-base pl-9" value={directorySearchInput} disabled={pending} onChange={(event) => { setDirectorySearchInput(event.target.value); setSelected(""); }} placeholder="Search Freshservice agents" /></span></Field>
-      <Field label="Freshservice agent" required><select className="input-base" value={selected} onChange={(event) => setSelected(event.target.value)} disabled={externalQuery.isLoading || pending}><option value="">{externalQuery.isLoading ? "Loading provider agents…" : "Select an agent identity"}</option>{choices.map((external: ExternalUserRecord) => <option key={external.id} value={external.id}>{external.name} · {external.email || external.external_id}</option>)}</select></Field>
-      {externalQuery.isError && <Alert variant="warning" title="Provider agents unavailable">Refresh the directory after confirming the Freshservice integration is healthy.</Alert>}
-      {!externalQuery.isLoading && !externalQuery.isError && choices.length === 0 && <Alert variant="info" title={directorySearch ? "No active unlinked agents match this search" : "No active unlinked provider agents"}>{directorySearch ? "Try another name, email address, or provider ID." : "Refresh the directory to retrieve current Freshservice agents and group memberships."}</Alert>}
+      <Field label="Search provider agents" hint="Search the full synchronized directory by name, email, or provider ID."><span className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" /><input type="search" className="input-base pl-9" value={directorySearchInput} disabled={pending} onChange={(event) => { setDirectorySearchInput(event.target.value); setSelected(""); }} placeholder="Search provider agents" /></span></Field>
+      <Field label="Provider agent" required><select className="input-base" value={selected} onChange={(event) => setSelected(event.target.value)} disabled={externalQuery.isLoading || pending}><option value="">{externalQuery.isLoading ? "Loading provider agents…" : "Select an agent identity"}</option>{choices.map((external: ExternalUserRecord) => <option key={external.id} value={external.id}>{external.name} · {external.email || external.external_id}</option>)}</select></Field>
+      {externalQuery.isError && <Alert variant="warning" title="Provider agents unavailable">Refresh the directory after confirming the provider integration is healthy.</Alert>}
+      {!externalQuery.isLoading && !externalQuery.isError && choices.length === 0 && <Alert variant="info" title={directorySearch ? "No active unlinked agents match this search" : "No active unlinked provider agents"}>{directorySearch ? "Try another name, email address, or provider ID." : "Refresh the directory to retrieve current provider agents and group memberships."}</Alert>}
       {externalQuery.data?.has_more && <p className="text-xs leading-5 text-ink-400">More agents match than can be shown at once. Refine the search to find the intended identity.</p>}
       <Button size="sm" variant="secondary" disabled={pending} leadingIcon={<RefreshCw className="h-3.5 w-3.5" />} pending={syncMutation.isPending} pendingLabel="Refreshing…" onClick={() => syncMutation.mutate()}>Refresh provider directory</Button>
       {syncMutation.isError && <p className="text-xs text-semantic-danger">{syncMutation.error instanceof Error ? syncMutation.error.message : "Directory refresh failed."}</p>}

@@ -46,14 +46,13 @@ export function FetchTicketsModal({ open, onClose }: Props) {
       open={open}
       onOpenChange={(next) => { if (!next) close(); }}
       title="Fetch old tickets"
-      description="Queue an administrator-requested Freshservice range without changing the automatic 30-day sync window."
+      description="Request a date range without moving the automatic sync cursor."
       dismissible={!mutation.isPending}
       footer={result ? <Button onClick={close}>Done</Button> : <><Button variant="secondary" onClick={close} disabled={mutation.isPending}>Cancel</Button><Button onClick={() => mutation.mutate()} disabled={preset === "custom" && (!startDate || !endDate)} pending={mutation.isPending} pendingLabel="Queueing…" leadingIcon={<Download className="h-4 w-4" />}>Queue old-ticket fetch</Button></>}
     >
         <div className="space-y-4">
           <p className="text-sm text-ink-500">
-            Only administrators can request older records. The worker checkpoints
-            each page and continues under Freshservice&apos;s reported rate limit.
+            Only administrators can request older records. The worker fetches records updated during the selected period.
           </p>
 
           <div>

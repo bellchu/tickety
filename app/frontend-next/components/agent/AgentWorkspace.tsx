@@ -285,8 +285,8 @@ export function AgentWorkspace() {
           Personal assignments remain available, but provider identity and team membership could not be refreshed.
         </Alert>
       ) : !bootstrapQuery.isLoading && bootstrapQuery.data && !bootstrapQuery.data.identity ? (
-        <Alert variant="warning" title="Freshservice work identity not linked">
-          Local assignments still appear in My Inbox. Ask an administrator to link your Freshservice agent identity to unlock authoritative personal and team queues.
+        <Alert variant="warning" title="Provider work identity not linked">
+          Local assignments still appear in My Inbox. Ask an administrator to link your provider agent identity to unlock authoritative personal and team queues.
         </Alert>
       ) : null}
 
@@ -329,7 +329,7 @@ export function AgentWorkspace() {
             ) : bootstrapQuery.isError ? (
               <p className="px-2.5 py-3 text-xs leading-5 text-semantic-danger">Team inboxes could not be loaded. Retry the identity check above.</p>
             ) : !bootstrapQuery.data?.identity ? (
-              <p className="px-2.5 py-3 text-xs leading-5 text-ink-400">Link a Freshservice work identity to load provider team inboxes.</p>
+              <p className="px-2.5 py-3 text-xs leading-5 text-ink-400">Link a provider work identity to load provider team inboxes.</p>
             ) : bootstrapQuery.data.teams.length ? (
               <div className="space-y-1">
                 {bootstrapQuery.data.teams.map((team) => {
@@ -503,7 +503,7 @@ function TicketReadingPane({ ticket, copied, onCopy, onStar, onFollowUp, onClear
         <Button size="sm" variant="secondary" leadingIcon={<AlarmClock className="h-3.5 w-3.5" />} pending={pending} pendingLabel="Saving…" onClick={ticket.follow_up_at ? onClearFollowUp : onFollowUp}>{ticket.follow_up_at ? "Clear follow-up" : "Follow up tomorrow"}</Button>
         <Button size="sm" variant="ghost" leadingIcon={copied === "link" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} onClick={() => onCopy(`${window.location.origin}${ticketHref}`, "link")}>{copied === "link" ? "Link copied" : "Copy link"}</Button>
         <Link href={ticketHref} className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-semantic-primary hover:bg-white">Full workbench <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
-        {sourceUrl && <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-ink-500 hover:bg-white">Freshservice <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /></a>}
+        {sourceUrl && <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-ink-500 hover:bg-white">{ticket.external_source === "jira" ? "Jira" : "Freshservice"} <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /></a>}
       </div>
 
       {ticket.follow_up_at && <Alert variant="info" title="Follow-up scheduled">This ticket will appear in Follow up at {formatOperationalTimestamp(ticket.follow_up_at)}.</Alert>}
@@ -520,11 +520,11 @@ function TicketReadingPane({ ticket, copied, onCopy, onStar, onFollowUp, onClear
             <Button size="sm" variant="ghost" leadingIcon={copied === "reply" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} onClick={() => onCopy(ticket.suggested_response || "", "reply")}>{copied === "reply" ? "Copied" : "Copy draft"}</Button>
           </div>
           <p className="mt-3 whitespace-pre-wrap text-xs leading-5 text-ink-600">{ticket.suggested_response}</p>
-          <p className="mt-3 text-[10px] text-ink-400">Review before using. Replies remain managed in Freshservice.</p>
+          <p className="mt-3 text-[10px] text-ink-400">Review before using. Send replies in the ticket source.</p>
         </section>
       )}
 
-      {ticket.external_source === "freshservice" ? <FreshserviceConversationThread ticket={ticket} /> : (
+      {ticket.external_source === "freshservice" || ticket.external_source === "jira" ? <FreshserviceConversationThread ticket={ticket} /> : (
         <section className="rounded-xl border border-linen-300 bg-white p-4"><p className="text-sm leading-6 text-ink-600">{ticket.description}</p></section>
       )}
     </div>

@@ -1,4 +1,6 @@
 import unittest
+
+import httpx
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -625,6 +627,104 @@ class AIStatusPageApiTests(unittest.TestCase):
         self.assertEqual(past.status_code, 422, past.text)
         self.assertEqual(too_far.status_code, 422, too_far.text)
         self.assertEqual(completed.status_code, 409, completed.text)
+
+    def test_atlassian_connection_admin_previews_without_saving(self):
+        from app.backend.database import JiraSyncRun, ConfluenceSyncRun, SettingsRecord
+
+        client = httpx.AsyncClient
+        calls = []
+
+        def handler(request):
+            calls.append(request.url.path)
+            self.assertEqual(request.url.host, "preview.atlassian.net")
+            payloads = {
+                "/rest/api/3/myself": {"accountId": "reader"},
+                "/rest/api/3/project/NEW": {"key": "NEW"},
+                "/rest/api/3/search/jql": {"issues": []},
+            }
+            if request.url.path in payloads:
+                return httpx.Response(200, json=payloads[request.url.path])
+            return httpx.Response(401, text="provider-secret")
+
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts: client(
+            transport=httpx.MockTransport(handler), **opts
+        )):
+            form = {"site": "preview.atlassian.net", "target": "NEW",
+                    "email": "preview@example.org", "token": "unsaved-secret"}
+            jira = "/admin/settings/atlassian/jira/test-connection"
+            wiki = "/admin/settings/atlassian/confluence/test-connection"
+            result = self.client.post(jira, headers=self.headers, json=form)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json(), {"site": form["site"], "target": "NEW"})
+            self.assertEqual(len(calls), 3)
+            invalid = self.client.post(wiki, headers=self.headers, json=form)
+            self.assertEqual(invalid.status_code, 422)
+            self.assertIn("numeric", invalid.text)
+            self.assertNotIn("unsaved-secret", invalid.text)
+            self.assertEqual(len(calls), 3)
+            denied = self.client.post(wiki, headers=self.headers, json={**form, "target": "51"})
+            self.assertEqual(denied.status_code, 502)
+            self.assertIn("credentials", denied.text)
+            self.assertNotIn("provider-secret", denied.text)
+            self.client.cookies.set(main.SESSION_COOKIE, "status-agent-session")
+            for path in (jira, wiki):
+                self.assertEqual(self.client.post(path, headers=self.headers, json=form).status_code, 403)
+            self.assertEqual(len(calls), 4)
+        with self.session_factory() as db:
+            for model in (JiraSyncRun, ConfluenceSyncRun, SettingsRecord):
+                self.assertEqual(db.query(model).count(), 0)
+
+    def test_jira_history_and_retry_require_admin(self):
+        with patch.dict("os.environ", {
+            "ITSM_PROVIDER": "jira", "JIRA_BASE_URL": "https://team.atlassian.net",
+            "JIRA_PROJECT_KEY": "IT", "JIRA_EMAIL": "reader@example.org", "JIRA_API_TOKEN": "private-token",
+        }):
+            response = self.client.get("/admin/jira/sync", headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["scope"], "team.atlassian.net/IT")
+            self.assertNotIn("private-token", response.text)
+            from app.backend.integrations import sync
+
+            responses = [
+                httpx.Response(401, text="private provider error"),
+                httpx.Response(200, json={"issues": [], "isLast": True}),
+            ]
+            async_client = httpx.AsyncClient
+            transport = httpx.MockTransport(lambda request: responses.pop(0))
+            with (
+                patch.object(sync, "SessionLocal", self.session_factory),
+                patch.object(httpx, "AsyncClient", side_effect=lambda **opts: async_client(transport=transport, **opts)),
+            ):
+                first = self.client.post("/admin/jira/sync", headers=self.headers)
+                self.assertEqual(first.json()["errors"], 1)
+                history = self.client.get("/admin/jira/sync", headers=self.headers).json()["history"]
+                self.assertEqual(history[0]["status"], "failed")
+                self.assertNotIn("private provider error", str(history))
+                retry = f"/admin/jira/sync?retry_of={history[0]['id']}"
+                self.assertEqual(self.client.post(retry, headers=self.headers).json()["errors"], 0)
+                self.assertEqual(self.client.post(retry, headers=self.headers).status_code, 409)
+            self.client.cookies.set(main.SESSION_COOKIE, "status-agent-session")
+            self.assertEqual(self.client.get("/admin/jira/sync", headers=self.headers).status_code, 403)
+            self.assertEqual(self.client.post("/admin/jira/sync?retry_of=5", headers=self.headers).status_code, 403)
+
+    def test_confluence_sync_status_and_retry_require_admin(self):
+        with patch.dict("os.environ", {
+            "CONFLUENCE_BASE_URL": "https://team.atlassian.net",
+            "CONFLUENCE_EMAIL": "reader@example.org",
+            "CONFLUENCE_API_TOKEN": "private-token",
+            "CONFLUENCE_SPACE_ID": "51",
+        }):
+            response = self.client.get("/admin/confluence/sync", headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["history"], [])
+            self.assertNotIn("private-token", response.text)
+            stale_retry = self.client.post("/kb/confluence/import?retry_of=5", headers=self.headers)
+            self.assertEqual(stale_retry.status_code, 409)
+            self.client.cookies.set(main.SESSION_COOKIE, "status-agent-session")
+            self.assertEqual(self.client.get("/admin/confluence/sync", headers=self.headers).status_code, 403)
+            self.assertEqual(self.client.post(
+                "/kb/confluence/import?retry_of=5", headers=self.headers
+            ).status_code, 403)
 
     def test_status_requires_an_administrator(self):
         self.client.cookies.set(main.SESSION_COOKIE, "status-agent-session")

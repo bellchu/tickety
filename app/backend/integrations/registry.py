@@ -1,5 +1,6 @@
 import os
 import json
+from uuid import NAMESPACE_URL, uuid5
 
 from .base import BaseITSMAdapter
 from .freshservice import FreshserviceAdapter
@@ -80,12 +81,19 @@ def configured_provider() -> str:
     provider = "freshservice" if provider == "external" else provider
     if (
         (os.getenv("APP_MODE") or "production").strip().lower() == "production"
-        and provider != "freshservice"
+        and provider not in {"freshservice", "jira"}
     ):
         raise ValueError(
-            "Production Tickety OPS Tower runs only as a read-only Freshservice sidecar"
+            "Production Tickety OPS Tower runs only as a read-only Freshservice sidecar or Jira Cloud sidecar"
         )
     return provider
+
+
+def provider_scope(provider: str) -> str:
+    if provider != "jira":
+        return "legacy"
+    adapter = JiraAdapter()
+    return str(uuid5(NAMESPACE_URL, f"{adapter.base_url}/jira/projects/{adapter.project_key}"))
 
 
 def get_adapter(provider: str = None, *, binding=None) -> BaseITSMAdapter:
@@ -96,11 +104,18 @@ def get_adapter(provider: str = None, *, binding=None) -> BaseITSMAdapter:
         provider = "freshservice"
     if (
         (os.getenv("APP_MODE") or "production").strip().lower() == "production"
-        and provider != "freshservice"
+        and provider not in {"freshservice", "jira"}
     ):
         raise ValueError(
-            "Production Tickety OPS Tower runs only as a read-only Freshservice sidecar"
+            "Production Tickety OPS Tower runs only as a read-only Freshservice sidecar or Jira Cloud sidecar"
         )
+    if provider == "jira":
+        if binding is not None:
+            raise ValueError("Jira uses deployment settings")
+        adapter = JiraAdapter()
+        if (os.getenv("APP_MODE") or "production").strip().lower() == "production":
+            adapter.assert_configured()
+        return adapter
     cache_key = provider
     config = None
     if binding is not None:
@@ -113,8 +128,6 @@ def get_adapter(provider: str = None, *, binding=None) -> BaseITSMAdapter:
     if cache_key not in _ADAPTERS:
         if provider == "freshservice":
             _ADAPTERS[cache_key] = FreshserviceAdapter(config=config)
-        elif provider == "jira":
-            _ADAPTERS[cache_key] = JiraAdapter()
         elif provider in ("standalone", "none", ""):
             _ADAPTERS[cache_key] = StandaloneAdapter()
         else:

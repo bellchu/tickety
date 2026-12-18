@@ -10,6 +10,7 @@ runtime source of truth.
 
 from __future__ import annotations
 
+import re
 import copy
 import json
 import sys
@@ -58,6 +59,19 @@ def validate_provider_config(summaries: list[dict]) -> None:
         if app_mode != "production":
             raise ValueError(f"{service} APP_MODE must be production")
         provider = str(summary.get("provider") or "").strip().lower()
+        if provider == "jira":
+            domain = str(summary.get("domain") or "")
+            project = str(summary.get("project") or "")
+            if (
+                not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", domain)
+                or domain == "your-site.atlassian.net"
+                or not re.fullmatch(r"[A-Z][A-Z0-9_]*", project)
+                or summary.get("authentication") != ["api_token"]
+            ):
+                raise ValueError(f"{service} requires Jira site, project and API token")
+            normalized[service] = dict(app_mode=app_mode, provider=provider, domain=domain,
+                                       project=project, authentication={"api_token"}, ticket_includes=set())
+            continue
         if provider != "freshservice":
             raise ValueError(f"{service} must resolve the Freshservice provider")
 
@@ -93,6 +107,7 @@ def validate_provider_config(summaries: list[dict]) -> None:
                 + ", ".join(sorted(missing_includes))
             )
         normalized[service] = {
+            "project": "",
             "app_mode": app_mode,
             "provider": provider,
             "domain": domain,
@@ -102,10 +117,10 @@ def validate_provider_config(summaries: list[dict]) -> None:
 
     backend = normalized["backend"]
     worker = normalized["worker"]
-    for key in ("app_mode", "provider", "domain", "authentication", "ticket_includes"):
+    for key in ("app_mode", "provider", "domain", "authentication", "ticket_includes", "project"):
         if backend[key] != worker[key]:
             raise ValueError(
-                f"backend and worker effective Freshservice configuration differ for {key}"
+                f"backend and worker effective provider configuration differ for {key}"
             )
 
 
@@ -124,6 +139,19 @@ def _self_test() -> None:
         for service in RUNTIME_SERVICES
     ]
     validate_provider_config(good)
+
+    jira = [
+        dict(row, provider="jira", project="IT", domain="team.atlassian.net",
+             authentication=["api_token"], ticket_includes=[])
+        for row in good
+    ]
+    validate_provider_config(jira)
+    for field, value in (("project", "OPS"), ("authentication", []), ("domain", "example.org")):
+        try:
+            validate_provider_config([jira[0], {**jira[1], field: value}])
+        except ValueError:
+            continue
+        raise AssertionError(f"invalid Jira {field} was accepted")
 
     mutations = (
         (0, "app_mode", "demo"),
@@ -148,7 +176,7 @@ def _self_test() -> None:
         except ValueError:
             continue
         raise AssertionError("self-test accepted incomplete or duplicate summaries")
-    print("Production Freshservice effective-runtime validator self-test passed.")
+    print("Production provider effective-runtime validator self-test passed.")
 
 
 def _read_summaries() -> list[dict]:
@@ -170,9 +198,9 @@ def main() -> int:
         validate_provider_config(_read_summaries())
     except (json.JSONDecodeError, TypeError, ValueError) as exc:
         raise SystemExit(
-            f"Production Freshservice configuration rejected: {exc}"
+            f"Production provider configuration rejected: {exc}"
         ) from exc
-    print("Production Freshservice effective runtime configuration verified.")
+    print("Production provider effective runtime configuration verified.")
     return 0
 
 

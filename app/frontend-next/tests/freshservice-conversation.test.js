@@ -137,3 +137,20 @@ test("Freshservice conversation component contains no write path", () => {
   assert.doesNotMatch(source, /api\.addComment|useMutation|<textarea|<form/);
   assert.match(source, /api\.getComments/);
 });
+
+test("Jira renders a read-only thread with the source and private notes", () => {
+  const { FreshserviceConversationThreadView } = loadConversationModule();
+  const html = renderToStaticMarkup(React.createElement(FreshserviceConversationThreadView, {
+    ticket: ticket({ external_source: "jira" }),
+    comments: [comment({ is_private: true })],
+    loading: false,
+    error: false,
+    hasOlderReplies: false,
+    loadingOlderReplies: false,
+    onLoadOlderReplies() {},
+    onRetry() {},
+  }));
+  assert.match(html, /Jira thread/);
+  assert.match(html, /Private note/);
+  assert.doesNotMatch(html, /Freshservice thread|textarea/);
+});

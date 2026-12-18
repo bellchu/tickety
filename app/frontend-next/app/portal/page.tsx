@@ -119,6 +119,7 @@ export default function PortalPage() {
     staleTime: 60_000,
     retry: false,
   });
+  const provider = portalConfig.data?.support_url?.includes(".atlassian.net/") ? "Jira" : "Freshservice";
   const isDemoPortal = portalConfig.data?.mode === "demo";
 
   const lookup = useQuery({
@@ -353,10 +354,10 @@ export default function PortalPage() {
           </div>
           ) : (
             <section className="rounded-2xl border border-linen-400 bg-linen-50 p-6 shadow-sm sm:p-8" aria-labelledby="freshservice-authority-title">
-              <Badge variant="info" icon={<ShieldCheck className="h-3 w-3" />}>Freshservice is authoritative</Badge>
-              <h2 id="freshservice-authority-title" className="mt-4 font-serif text-3xl tracking-[-0.025em] text-ink-700">Submit requests in Freshservice</h2>
+              <Badge variant="info" icon={<ShieldCheck className="h-3 w-3" />}>{provider} is authoritative</Badge>
+              <h2 id="freshservice-authority-title" className="mt-4 font-serif text-3xl tracking-[-0.025em] text-ink-700">Submit requests in {provider}</h2>
               <p className="mt-3 max-w-2xl text-sm leading-6 text-ink-500">
-                This production Tickety OPS Tower deployment is intentionally read-only. Use your organization’s Freshservice portal to create, edit, reply to, or close a ticket.
+                This production Tickety OPS Tower deployment is intentionally read-only. Use your organization’s {provider} portal to create, edit, reply to, or close a ticket.
               </p>
               {portalConfig.data?.support_url ? (
                 <a
@@ -365,10 +366,10 @@ export default function PortalPage() {
                   rel="noopener noreferrer"
                   className="mt-6 inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-semantic-primary px-4 text-sm font-semibold text-white shadow-sm hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2"
                 >
-                  Open Freshservice portal <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  {provider === "Jira" ? "Open Jira project" : "Open Freshservice portal"} <ExternalLink className="h-4 w-4" aria-hidden="true" />
                 </a>
               ) : (
-                <p className="mt-5 text-xs leading-5 text-ink-400">The Freshservice portal address is not available. Contact your support administrator for the requester portal link.</p>
+                <p className="mt-5 text-xs leading-5 text-ink-400">The {provider} portal address is not available. Contact your support administrator for the requester portal link.</p>
               )}
             </section>
           )}

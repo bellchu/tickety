@@ -560,6 +560,11 @@ export interface Settings {
   FRESHSERVICE_OAUTH_CLIENT_SECRET: string;
   FRESHSERVICE_OAUTH_REDIRECT_URI: string;
   FRESHSERVICE_OAUTH_SCOPES: string;
+  CONFLUENCE_BASE_URL: string;
+  CONFLUENCE_EMAIL: string;
+  CONFLUENCE_SYNC_ENABLED: string;
+  CONFLUENCE_SPACE_ID: string;
+  CONFLUENCE_API_TOKEN: string;
   JIRA_BASE_URL: string;
   JIRA_EMAIL: string;
   JIRA_API_TOKEN: string;
@@ -946,6 +951,8 @@ export interface AgentTeamMappingRecommendations {
 
 export type DirectorySourceType =
   | "local"
+  | "jira_agent"
+  | "jira_requester"
   | "freshservice_agent"
   | "freshservice_requester";
 
@@ -1669,6 +1676,8 @@ export interface UserUpdateInput {
 
 export interface KbArticle {
   id: string;
+  confluence_state?: string | null;
+  confluence_version?: number | null;
   title: string;
   slug: string;
   content: string;
@@ -2042,4 +2051,48 @@ export interface PortalTicketCreated extends PortalTicket {
   access_token: string;
   tracking_url: string;
   access_expires_at: string;
+}
+
+export interface ConfluenceCounts {
+  scanned: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  archived: number;
+  restored: number;
+  invalid: number;
+}
+
+export interface JiraCounts {
+  scanned: number;
+  new: number;
+  updated: number;
+  unchanged: number;
+  invalid: number;
+  errors: number;
+  attachments: number;
+  attachment_errors: number;
+  historical: number;
+}
+
+export interface AtlassianRun {
+  id: number;
+  trigger: "manual" | "scheduled" | "retry";
+  retry_of: number | null;
+  status: "running" | "success" | "failed" | "partial";
+  started_at: string;
+  finished_at: string | null;
+  counts: ConfluenceCounts | JiraCounts | null;
+  error: string | null;
+  retry_after: string | null;
+}
+
+export interface AtlassianStatus {
+  configured: boolean;
+  enabled: boolean;
+  scope?: string;
+  last_success_at?: string | null;
+  next_run_at?: string | null;
+  overdue?: boolean;
+  history: AtlassianRun[];
 }

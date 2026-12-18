@@ -22,6 +22,7 @@ _SENSITIVE_KEYS = {
     "FOUNDRY_API_KEY",
     "CUSTOM_API_KEY",
     "FRESHSERVICE_API_KEY",
+    "CONFLUENCE_API_TOKEN",
     "JIRA_API_TOKEN",
     "FRESHSERVICE_OAUTH_CLIENT_SECRET",
     "FRESHSERVICE_OAUTH_ACCESS_TOKEN",
@@ -129,8 +130,13 @@ _ALL_KEYS = [
     "FRESHSERVICE_OAUTH_SCOPES",
     "FRESHSERVICE_OAUTH_ACCESS_TOKEN",
     "FRESHSERVICE_OAUTH_REFRESH_TOKEN",
+    "CONFLUENCE_BASE_URL",
+    "CONFLUENCE_EMAIL",
+    "CONFLUENCE_SYNC_ENABLED",
+    "CONFLUENCE_SPACE_ID",
     "JIRA_BASE_URL",
     "JIRA_EMAIL",
+    "CONFLUENCE_API_TOKEN",
     "JIRA_API_TOKEN",
     "JIRA_PROJECT_KEY",
     "JIRA_ISSUE_TYPE",
@@ -296,6 +302,10 @@ _PRODUCTION_ENV_ONLY_KEYS = (
     "FRESHSERVICE_OAUTH_CLIENT_ID",
     "FRESHSERVICE_OAUTH_REDIRECT_URI",
     "FRESHSERVICE_OAUTH_SCOPES",
+    "CONFLUENCE_BASE_URL",
+    "CONFLUENCE_EMAIL",
+    "CONFLUENCE_SYNC_ENABLED",
+    "CONFLUENCE_SPACE_ID",
     "JIRA_BASE_URL",
     "JIRA_EMAIL",
     "JIRA_PROJECT_KEY",
@@ -649,6 +659,24 @@ def validate_effective_llm_urls() -> None:
         resolve_provider(embedding_model)
 
 
+def atlassian_test_token(product: str, host: str, email: str, token: str) -> str:
+    from .integrations.atlassian import cloud_host
+
+    if product not in {"jira", "confluence"}:
+        raise ValueError("Unknown Atlassian product")
+    if not token or token == "****":
+        prefix = product.upper()
+        with _lock:
+            token = os.getenv(f"{prefix}_API_TOKEN", "").strip()
+            site = os.getenv(f"{prefix}_BASE_URL", "")
+            account = os.getenv(f"{prefix}_EMAIL", "").strip().lower()
+        if token and (not site or cloud_host(site) != host or email != account):
+            raise ValueError("Re-enter the API token to test a different site or account.")
+    if not token or "****" in token or token in _PLACEHOLDER_VALUES or not re.fullmatch(r"[!-~]{1,4096}", token):
+        raise ValueError("Enter a valid Atlassian API token.")
+    return token
+
+
 def get_settings() -> dict:
     with _lock:
         result = {}
@@ -665,10 +693,28 @@ def get_settings() -> dict:
 def update_settings(payload: dict, *, actor_id: Optional[str] = None) -> dict:
     with _lock:
         production = is_production_mode()
+        from .integrations.atlassian import cloud_host
+
         base_url_credentials = {
             "FOUNDRY_API_BASE": "FOUNDRY_API_KEY",
             "CUSTOM_API_BASE": "CUSTOM_API_KEY",
         }
+        if actor_id or not production:
+            base_url_credentials.update({
+                "JIRA_BASE_URL": "JIRA_API_TOKEN",
+                "CONFLUENCE_BASE_URL": "CONFLUENCE_API_TOKEN",
+            })
+            if str(payload.get("ITSM_PROVIDER", "")).strip().lower() == "jira":
+                for field in ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_PROJECT_KEY"):
+                    value = str(payload.get(field) or "").strip()
+                    if not value or "****" in value or value in _PLACEHOLDER_VALUES:
+                        value = os.getenv(field, "").strip()
+                    if not value or value in _PLACEHOLDER_VALUES:
+                        raise ValueError(f"Jira requires {field}")
+                    if field == "JIRA_PROJECT_KEY" and not re.fullmatch(r"[A-Z][A-Z0-9_]*", value.upper()):
+                        raise ValueError("Invalid Jira project key")
+                    if field == "JIRA_BASE_URL":
+                        cloud_host(value)
         for base_key, credential_key in base_url_credentials.items():
             if base_key not in payload:
                 continue
@@ -682,6 +728,9 @@ def update_settings(payload: dict, *, actor_id: Optional[str] = None) -> dict:
             current_base = str(os.getenv(base_key) or "").strip().rstrip("/")
             if not proposed_base or "****" in proposed_base:
                 continue
+            if base_key in {"JIRA_BASE_URL", "CONFLUENCE_BASE_URL"}:
+                proposed_base = cloud_host(proposed_base)
+                current_base = current_base.lower().removeprefix("https://").removesuffix("/wiki")
             current_credential = os.getenv(credential_key)
             replacement = payload.get(credential_key)
             replacement_is_real = (

@@ -35,6 +35,8 @@ def summarize(service: str) -> dict:
     provider = configured_provider()
     adapter = get_adapter(provider)
     authentication = []
+    if provider == "jira" and _credential_is_set(adapter.api_token) and adapter.email:
+        authentication.append("api_token")
     if _credential_is_set(getattr(adapter, "api_key", "")):
         authentication.append("api_key")
     if _credential_is_set(getattr(adapter, "oauth_access_token", "")):
@@ -50,6 +52,7 @@ def summarize(service: str) -> dict:
         "provider": provider,
         "domain": str(getattr(adapter, "domain", "")),
         "authentication": authentication,
+        "project": getattr(adapter, "project_key", ""),
         "ticket_includes": includes,
     }
 
@@ -74,7 +77,7 @@ def main() -> int:
         summary = summarize(sys.argv[1])
     except (RuntimeError, TypeError, ValueError) as exc:
         raise SystemExit(
-            "Production Freshservice effective configuration could not be summarized"
+            "Production provider effective configuration could not be summarized"
         ) from exc
     print(json.dumps(summary, sort_keys=True, separators=(",", ":")))
     return 0

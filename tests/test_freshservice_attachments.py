@@ -177,7 +177,7 @@ class AttachmentPersistenceTests(unittest.TestCase):
             patch.object(sync, "AzureBlobAttachmentStore", return_value=store),
         ):
             claim_checkpoints = []
-            stored, errors = sync._sync_freshservice_attachment_backlog(
+            stored, errors = sync._sync_attachment_backlog(
                 self.db,
                 adapter=_AttachmentAdapter(),
                 binding_id="legacy",
@@ -200,7 +200,7 @@ class AttachmentPersistenceTests(unittest.TestCase):
             patch.dict(os.environ, storage_env),
             patch.object(sync, "AzureBlobAttachmentStore", return_value=store),
         ):
-            stored, errors = sync._sync_freshservice_attachment_backlog(
+            stored, errors = sync._sync_attachment_backlog(
                 self.db,
                 adapter=_AttachmentAdapter(),
                 binding_id="legacy",
@@ -281,7 +281,7 @@ class AttachmentPersistenceTests(unittest.TestCase):
             )
             self.db.commit()
             attempted_at = datetime.utcnow()
-            stored, errors = sync._sync_freshservice_attachment_backlog(
+            stored, errors = sync._sync_attachment_backlog(
                 self.db,
                 adapter=_FailingAttachmentAdapter(),
                 binding_id="legacy",
@@ -289,7 +289,7 @@ class AttachmentPersistenceTests(unittest.TestCase):
             )
             row = self.db.query(ExternalAttachmentRecord).one()
             first_attempts = row.attempts
-            second_result = sync._sync_freshservice_attachment_backlog(
+            second_result = sync._sync_attachment_backlog(
                 self.db,
                 adapter=_FailingAttachmentAdapter(),
                 binding_id="legacy",

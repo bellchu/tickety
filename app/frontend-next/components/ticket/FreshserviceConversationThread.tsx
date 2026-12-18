@@ -14,6 +14,7 @@ const ATTACHMENT_PAGE_SIZE = 100;
 type ThreadTicket = Pick<
   Ticket,
   | "id"
+  | "external_source"
   | "description"
   | "reporter"
   | "requester_name"
@@ -188,6 +189,7 @@ export function FreshserviceConversationThreadView({
   onRetryAttachments?: () => void;
   onRetry: () => void;
 }) {
+  const provider = ticket.external_source === "jira" ? "Jira" : "Freshservice";
   const postCount = comments.length + 1;
 
   return (
@@ -201,7 +203,7 @@ export function FreshserviceConversationThreadView({
             <MessageSquareText className="h-[18px] w-[18px]" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-semantic-primary">Freshservice thread</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-semantic-primary">{provider} thread</p>
             <h2 id="freshservice-conversation-title" className="mt-0.5 text-lg font-semibold text-ink-700">Conversation</h2>
             <p className="mt-0.5 text-xs text-ink-500">The original request and synchronized replies, in chronological order.</p>
           </div>
@@ -212,7 +214,7 @@ export function FreshserviceConversationThreadView({
         </div>
       </div>
 
-      <ol className="space-y-3 p-3 sm:p-5" aria-label="Freshservice conversation posts">
+      <ol className="space-y-3 p-3 sm:p-5" aria-label={`${provider} conversation posts`}>
         <li>
           <ThreadPost
             position={1}

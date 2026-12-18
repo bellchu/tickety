@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import os
 import tempfile
 import unittest
@@ -39,6 +40,43 @@ class DatabaseMigrationTests(unittest.TestCase):
     def _current_revision(self, engine):
         with engine.connect() as connection:
             return MigrationContext.configure(connection).get_current_revision()
+
+    def test_jira_history_upgrade_preserves_confluence_attempts(self):
+        command.upgrade(self.config, "0048")
+        engine = create_engine(self.url)
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO confluence_sync_runs (scope, trigger, status, started_at)
+                VALUES ('team.atlassian.net/51', 'scheduled', 'success', CURRENT_TIMESTAMP)
+            """))
+        command.upgrade(self.config, "head")
+        command.check(self.config)
+        with Session(engine) as db:
+            self.assertEqual(db.query(database.ConfluenceSyncRun).one().status, "success")
+            self.assertEqual(db.query(database.JiraSyncRun).count(), 0)
+
+    def test_confluence_upgrade_adopts_verified_legacy_sources(self):
+        command.upgrade(self.config, "0046")
+        engine = create_engine(self.url)
+        self.addCleanup(engine.dispose)
+        source = "https://team.atlassian.net/wiki/pages/viewpage.action?pageId=42"
+        article_id = "kb-confluence-" + hashlib.sha256(f"{source}:3".encode()).hexdigest()
+        with engine.begin() as connection:
+            for key in (article_id, "kb-confluence-other"):
+                connection.execute(text("""
+                    INSERT INTO kb_articles (id, slug, title, content, tags, status, version)
+                    VALUES (:id, :id, 'Runbook', :content, 'confluence,space-51', 'published', 1)
+                """), {"id": key, "content": f"Text\n\nSource: {source} (version 3)"})
+        command.upgrade(self.config, "head")
+        command.check(self.config)
+        with Session(engine) as db:
+            article = db.get(database.KbArticleRecord, article_id)
+            self.assertEqual(article.confluence_scope, "team.atlassian.net/51")
+            self.assertEqual(article.confluence_page_id, "42")
+            self.assertEqual(article.confluence_version, 3)
+            self.assertEqual(article.status, "published")
+            self.assertIsNone(db.get(database.KbArticleRecord, "kb-confluence-other").confluence_scope)
 
     def test_directory_account_upgrade_retains_both_unique_keys(self):
         command.upgrade(self.config, "0045")
