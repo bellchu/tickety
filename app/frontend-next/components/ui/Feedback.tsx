@@ -43,13 +43,34 @@ interface StateProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
   action?: ReactNode;
 }
 
-export function EmptyState({ title, description, icon, action, className, ...props }: StateProps) {
+export interface EmptyStateProps extends StateProps {
+  density?: "comfortable" | "compact";
+}
+
+export function EmptyState({ title, description, icon, action, density = "comfortable", className, ...props }: EmptyStateProps) {
   return (
-    <div className={cn("flex min-h-52 flex-col items-center justify-center rounded-2xl border border-dashed border-linen-500 bg-linen-50 px-6 py-10 text-center", className)} {...props}>
-      {icon && <div className="mb-4 grid h-11 w-11 place-items-center rounded-xl bg-linen-300 text-ink-500" aria-hidden="true">{icon}</div>}
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center rounded-2xl border border-dashed border-linen-500 bg-linen-50 text-center",
+        density === "compact" ? "min-h-0 px-5 py-6" : "min-h-52 px-6 py-10",
+        className
+      )}
+      {...props}
+    >
+      {icon && (
+        <div
+          className={cn(
+            "grid place-items-center rounded-xl bg-linen-300 text-ink-500",
+            density === "compact" ? "mb-3 h-9 w-9" : "mb-4 h-11 w-11"
+          )}
+          aria-hidden="true"
+        >
+          {icon}
+        </div>
+      )}
       <h3 className="text-sm font-semibold text-ink-700">{title}</h3>
       {description && <div className="mt-1 max-w-md text-sm leading-5 text-ink-500">{description}</div>}
-      {action && <div className="mt-5">{action}</div>}
+      {action && <div className={density === "compact" ? "mt-4" : "mt-5"}>{action}</div>}
     </div>
   );
 }

@@ -90,14 +90,14 @@ function ContextMetric({
     <div className="min-w-0 p-4 sm:p-5 xl:p-4">
       <div className="flex items-center gap-3">
         <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", tones[tone])} aria-hidden="true">{icon}</span>
-        <p className="font-mono text-[10px] font-medium uppercase tracking-[0.11em] text-ink-500">{label}</p>
+        <p className="font-mono text-xs font-medium uppercase tracking-[0.09em] text-ink-600">{label}</p>
       </div>
       {loading ? (
         <><Skeleton className="mt-3 h-7 w-20" /><Skeleton className="mt-2 h-3 w-32 max-w-full" /></>
       ) : (
         <>
           <p className="mt-3 break-words text-2xl font-semibold tracking-[-0.035em] text-ink-700 tabular-nums [overflow-wrap:anywhere]">{value}</p>
-          <p className="mt-1 text-xs leading-5 text-ink-500">{supporting}</p>
+          <p className="mt-1 text-xs leading-5 text-ink-600">{supporting}</p>
         </>
       )}
     </div>
@@ -222,6 +222,7 @@ export default function DashboardPage() {
   const topRecommendation = topTicket ? rankedById.get(topTicket.id) : undefined;
   const hasIntelligenceRanking = Boolean(topRecommendation && topTicket);
   const queueLoading = ticketsQuery.isLoading || authQuery.isLoading || (canUseIntelligence && (priorityQuery.isLoading || (rankedTicketIds.length > 0 && rankedTicketsQuery.isLoading)));
+  const isEmptyActiveQueue = !queueLoading && queue.length === 0;
 
   const pulse = breached > 0
     ? { label: "Intervention required", body: `${breached} open ${breached === 1 ? "request has" : "requests have"} breached an SLA target.`, tone: "danger" as const }
@@ -321,8 +322,8 @@ export default function DashboardPage() {
   }
 
   const secondaryPulse = slaData
-    ? { label: "SLA attention", value: attentionCount }
-    : { label: "Unassigned", value: unassignedCount };
+    ? { label: "SLA attention", sublabel: "Breached or at risk", value: attentionCount }
+    : { label: "Unassigned", sublabel: "Needs an owner", value: unassignedCount };
 
   return (
     <PageFrame width="wide">
@@ -383,9 +384,9 @@ export default function DashboardPage() {
         className="relative overflow-hidden rounded-2xl bg-ink-700 text-linen-50 shadow-[var(--shadow-raised)]"
       >
         <span aria-hidden="true" className="tickety-accent absolute inset-x-0 top-0 h-[3px]" />
-        <div className="grid gap-5 p-5 pt-6 sm:p-6 sm:pt-7 lg:grid-cols-[1.35fr_0.65fr] lg:items-center">
+        <div className="grid gap-5 p-5 pt-6 sm:p-6 sm:pt-7 lg:grid-cols-[1.25fr_0.75fr] lg:items-center">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.13em] text-linen-400">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.13em] text-linen-200">
               <span className={cn("h-2 w-2 rounded-full", pulse.tone === "danger" ? "bg-rust-400" : pulse.tone === "warning" ? "bg-amber-400" : "bg-moss-400")} aria-hidden="true" />
               Operational pulse
             </div>
@@ -394,14 +395,32 @@ export default function DashboardPage() {
             ) : (
               <>
                 <h2 id="operational-pulse-title" className="mt-3 text-xl font-semibold tracking-[-0.02em] text-white">{pulse.label}</h2>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-linen-400">{pulse.body}</p>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-linen-200">{pulse.body}</p>
               </>
             )}
           </div>
-          <div className="grid min-w-0 grid-cols-3 divide-x divide-white/15 rounded-xl border border-white/10 bg-white/[0.04] px-1 py-4 sm:px-2">
-            <div className="min-w-0 px-1.5 text-center sm:px-3"><p className="font-mono text-2xl font-medium tabular-nums text-white">{ticketsQuery.isLoading || summaryQuery.isLoading ? "—" : activeTicketCount}</p><p className="mt-1 break-words text-[10px] leading-4 text-linen-400 sm:text-[11px]">Active</p></div>
-            <div className="min-w-0 px-1.5 text-center sm:px-3"><p className="font-mono text-2xl font-medium tabular-nums text-white">{ticketsQuery.isLoading || (canUseIntelligence && slaQuery.isLoading) ? "—" : secondaryPulse.value}</p><p className="mt-1 break-words text-[10px] leading-4 text-linen-400 sm:text-[11px]">{secondaryPulse.label}</p></div>
-            <div className="min-w-0 px-1.5 text-center sm:px-3"><p className="font-mono text-2xl font-medium tabular-nums text-white">{ticketsQuery.isLoading ? "—" : p1Count}</p><p className="mt-1 break-words text-[10px] leading-4 text-linen-400 sm:text-[11px]">P1 active</p></div>
+          <div className="grid min-w-0 grid-cols-1 divide-y divide-white/15 rounded-xl border border-white/10 bg-white/[0.04] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            <div className="flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left sm:flex-col sm:justify-center sm:gap-1 sm:px-3 sm:py-4 sm:text-center">
+              <p className="order-2 font-mono text-2xl font-medium tabular-nums text-white sm:order-1">{ticketsQuery.isLoading || summaryQuery.isLoading ? "—" : activeTicketCount}</p>
+              <div className="order-1 min-w-0 sm:order-2">
+                <p className="break-words text-xs font-medium leading-4 text-linen-100">Active</p>
+                <p className="mt-0.5 break-words text-xs leading-4 text-linen-400">Open tickets</p>
+              </div>
+            </div>
+            <div className="flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left sm:flex-col sm:justify-center sm:gap-1 sm:px-3 sm:py-4 sm:text-center">
+              <p className="order-2 font-mono text-2xl font-medium tabular-nums text-white sm:order-1">{ticketsQuery.isLoading || (canUseIntelligence && slaQuery.isLoading) ? "—" : secondaryPulse.value}</p>
+              <div className="order-1 min-w-0 sm:order-2">
+                <p className="break-words text-xs font-medium leading-4 text-linen-100">{secondaryPulse.label}</p>
+                <p className="mt-0.5 break-words text-xs leading-4 text-linen-400">{secondaryPulse.sublabel}</p>
+              </div>
+            </div>
+            <div className="flex min-w-0 items-center justify-between gap-3 px-4 py-3 text-left sm:flex-col sm:justify-center sm:gap-1 sm:px-3 sm:py-4 sm:text-center">
+              <p className="order-2 font-mono text-2xl font-medium tabular-nums text-white sm:order-1">{ticketsQuery.isLoading ? "—" : p1Count}</p>
+              <div className="order-1 min-w-0 sm:order-2">
+                <p className="break-words text-xs font-medium leading-4 text-linen-100">P1 active</p>
+                <p className="mt-0.5 break-words text-xs leading-4 text-linen-400">Critical priority</p>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -410,57 +429,57 @@ export default function DashboardPage() {
         data-overview-decision-grid
         className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(18rem,0.75fr)] xl:items-start"
       >
-        <aside
-          aria-labelledby="queue-guidance-title"
-          data-overview-section="next-action"
-          className="relative min-w-0 self-start overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 p-5 shadow-sm sm:p-6 xl:col-start-2 xl:row-start-1"
-        >
-          <span aria-hidden="true" className="tickety-accent absolute inset-x-0 top-0 h-[3px]" />
-          <div className="flex items-center justify-between gap-3">
-            <span className={cn("grid h-10 w-10 place-items-center rounded-xl", hasIntelligenceRanking ? "bg-semantic-primary text-white" : "bg-linen-300 text-ink-600")} aria-hidden="true">
-              {hasIntelligenceRanking ? <Bot className="h-5 w-5" /> : <ListOrdered className="h-5 w-5" />}
-            </span>
-            <Badge variant={hasIntelligenceRanking ? "info" : "neutral"} dot>
-              {hasIntelligenceRanking ? "Decision support" : demoWorkspace ? "Demo queue" : "Queue policy"}
-            </Badge>
-          </div>
-          <p className="mt-5 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-ink-400">Priority guidance</p>
-          <h2 id="queue-guidance-title" className="mt-1 text-xl font-semibold tracking-[-0.02em] text-ink-700">Next action</h2>
-          <div id="priority-recommendation-summary" className="mt-4">
-            {queueLoading ? (
-              <div className="space-y-3" aria-busy="true"><Skeleton className="h-5 w-5/6" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-3/4" /><Skeleton className="mt-5 h-10 w-full" /></div>
-            ) : !topTicket ? (
-              <EmptyState title="No action suggested" description="There are no active tickets at this time." icon={<CheckCircle2 className="h-5 w-5" />} className="min-h-40 bg-linen-100" />
-            ) : hasIntelligenceRanking && topRecommendation ? (
-              <>
-                <p className="break-words text-sm font-semibold leading-5 text-ink-700 [overflow-wrap:anywhere]">Review “{topTicket.subject}” first.</p>
-                <p className="mt-2 text-sm leading-6 text-ink-500">It is top-ranked by the protected operational score. Equal scores retain the declared-priority queue order; review the evidence before acting.</p>
-                <dl className="mt-5 grid grid-cols-2 gap-2.5">
-                  <div className="rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="flex items-center gap-1.5 text-[11px] font-medium text-ink-500"><Gauge className="h-3.5 w-3.5" aria-hidden="true" />Escalation risk</dt><dd className="mt-1 font-mono text-base font-medium text-ink-700">{Math.round(topRecommendation.escalation_risk)}%</dd></div>
-                  <div className="rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="flex items-center gap-1.5 text-[11px] font-medium text-ink-500"><Clock3 className="h-3.5 w-3.5" aria-hidden="true" />Age</dt><dd className="mt-1 font-mono text-base font-medium text-ink-700">{formatDurationHours(topRecommendation.age_hours)}</dd></div>
-                  <div className="min-w-0 rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="flex items-center gap-1.5 text-[11px] font-medium text-ink-500"><AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />Priority</dt><dd><ListText text={topRecommendation.priority} lines={2} className="mt-1 font-mono text-base font-medium text-ink-700" /></dd></div>
-                  <div className="rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="flex items-center gap-1.5 text-[11px] font-medium text-ink-500"><Layers3 className="h-3.5 w-3.5" aria-hidden="true" />Complexity</dt><dd className="mt-1 font-mono text-base font-medium text-ink-700">{topRecommendation.complexity}/5</dd></div>
-                </dl>
-              </>
-            ) : (
-              <>
-                <p className="break-words text-sm font-semibold leading-5 text-ink-700 [overflow-wrap:anywhere]">Review “{topTicket.subject}” first.</p>
-                <p className="mt-2 text-sm leading-6 text-ink-500">Selected by declared priority, then oldest first. AI-generated ticket content is not used for this queue policy.</p>
-                <dl className="mt-5 grid grid-cols-2 gap-2.5">
-                  <div className="min-w-0 rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="text-[11px] font-medium text-ink-500">Priority</dt><dd><ListText text={topTicket.priority} lines={2} className="mt-1 font-mono text-base font-medium text-ink-700" /></dd></div>
-                  <div className="rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="text-[11px] font-medium text-ink-500">Age</dt><dd className="mt-1 font-mono text-base font-medium text-ink-700">{formatQueueAge(topTicket.created_at)}</dd></div>
-                  <div className="min-w-0 rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="text-[11px] font-medium text-ink-500">Status</dt><dd><ListText text={topTicket.status} lines={2} className="mt-1 text-sm font-semibold text-ink-700" /></dd></div>
-                  <div className="min-w-0 rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="text-[11px] font-medium text-ink-500">Owner</dt><dd><ListText text={topTicket.assignee_name || topTicket.external_assignee_name || "Unassigned"} lines={2} className="mt-1 text-sm font-semibold text-ink-700" /></dd></div>
-                </dl>
-              </>
+        {!isEmptyActiveQueue && (
+          <aside
+            aria-labelledby="queue-guidance-title"
+            data-overview-section="next-action"
+            className="relative min-w-0 self-start overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 p-5 shadow-sm sm:p-6 xl:col-start-2 xl:row-start-1"
+          >
+            <span aria-hidden="true" className="tickety-accent absolute inset-x-0 top-0 h-[3px]" />
+            <div className="flex items-center justify-between gap-3">
+              <span className={cn("grid h-10 w-10 place-items-center rounded-xl", hasIntelligenceRanking ? "bg-semantic-primary text-white" : "bg-linen-300 text-ink-600")} aria-hidden="true">
+                {hasIntelligenceRanking ? <Bot className="h-5 w-5" /> : <ListOrdered className="h-5 w-5" />}
+              </span>
+              <Badge variant={hasIntelligenceRanking ? "info" : "neutral"} dot>
+                {hasIntelligenceRanking ? "Decision support" : demoWorkspace ? "Demo queue" : "Queue policy"}
+              </Badge>
+            </div>
+            <p className="mt-5 font-mono text-xs font-medium uppercase tracking-[0.09em] text-ink-500">Priority guidance</p>
+            <h2 id="queue-guidance-title" className="mt-1 text-xl font-semibold tracking-[-0.02em] text-ink-700">Next action</h2>
+            <div id="priority-recommendation-summary" className="mt-4">
+              {queueLoading ? (
+                <div className="space-y-3" aria-busy="true"><Skeleton className="h-5 w-5/6" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-3/4" /><Skeleton className="mt-5 h-10 w-full" /></div>
+              ) : hasIntelligenceRanking && topRecommendation && topTicket ? (
+                <>
+                  <p className="break-words text-sm font-semibold leading-5 text-ink-700 [overflow-wrap:anywhere]">Review “{topTicket.subject}” first.</p>
+                  <p className="mt-2 text-sm leading-6 text-ink-600">It is top-ranked by the protected operational score. Equal scores retain the declared-priority queue order; review the evidence before acting.</p>
+                  <dl className="mt-5 grid grid-cols-1 gap-2.5 xs:grid-cols-2">
+                    <div className="rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="flex items-center gap-1.5 text-xs font-medium text-ink-600"><Gauge className="h-3.5 w-3.5" aria-hidden="true" />Escalation risk</dt><dd className="mt-1 font-mono text-base font-medium text-ink-700">{Math.round(topRecommendation.escalation_risk)}%</dd></div>
+                    <div className="rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="flex items-center gap-1.5 text-xs font-medium text-ink-600"><Clock3 className="h-3.5 w-3.5" aria-hidden="true" />Age</dt><dd className="mt-1 font-mono text-base font-medium text-ink-700">{formatDurationHours(topRecommendation.age_hours)}</dd></div>
+                    <div className="min-w-0 rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="flex items-center gap-1.5 text-xs font-medium text-ink-600"><AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />Priority</dt><dd><ListText text={topRecommendation.priority} lines={2} className="mt-1 font-mono text-base font-medium text-ink-700" /></dd></div>
+                    <div className="rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="flex items-center gap-1.5 text-xs font-medium text-ink-600"><Layers3 className="h-3.5 w-3.5" aria-hidden="true" />Complexity</dt><dd className="mt-1 font-mono text-base font-medium text-ink-700">{topRecommendation.complexity}/5</dd></div>
+                  </dl>
+                </>
+              ) : topTicket ? (
+                <>
+                  <p className="break-words text-sm font-semibold leading-5 text-ink-700 [overflow-wrap:anywhere]">Review “{topTicket.subject}” first.</p>
+                  <p className="mt-2 text-sm leading-6 text-ink-600">Selected by declared priority, then oldest first. AI-generated ticket content is not used for this queue policy.</p>
+                  <dl className="mt-5 grid grid-cols-1 gap-2.5 xs:grid-cols-2">
+                    <div className="min-w-0 rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="text-xs font-medium text-ink-600">Priority</dt><dd><ListText text={topTicket.priority} lines={2} className="mt-1 font-mono text-base font-medium text-ink-700" /></dd></div>
+                    <div className="rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="text-xs font-medium text-ink-600">Age</dt><dd className="mt-1 font-mono text-base font-medium text-ink-700">{formatQueueAge(topTicket.created_at)}</dd></div>
+                    <div className="min-w-0 rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="text-xs font-medium text-ink-600">Status</dt><dd><ListText text={topTicket.status} lines={2} className="mt-1 text-sm font-semibold text-ink-700" /></dd></div>
+                    <div className="min-w-0 rounded-xl border border-linen-300 bg-linen-100 p-3"><dt className="text-xs font-medium text-ink-600">Owner</dt><dd><ListText text={topTicket.assignee_name || topTicket.external_assignee_name || "Unassigned"} lines={2} className="mt-1 text-sm font-semibold text-ink-700" /></dd></div>
+                  </dl>
+                </>
+              ) : null}
+            </div>
+            {topTicket && !queueLoading && (
+              <Link href={`/tickets/${topTicket.id}`} className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-semantic-primary px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-semantic-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2">
+                Review ticket <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
             )}
-          </div>
-          {topTicket && !queueLoading && (
-            <Link href={`/tickets/${topTicket.id}`} className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-semantic-primary px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-semantic-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2">
-              Review ticket <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-          )}
-        </aside>
+          </aside>
+        )}
 
         <section
           aria-labelledby="priority-queue-title"
@@ -469,17 +488,19 @@ export default function DashboardPage() {
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-linen-300 px-5 py-4 sm:px-6">
             <div className="min-w-0">
-              <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-ink-400">Active work</p>
+              <p className="font-mono text-xs font-medium uppercase tracking-[0.09em] text-ink-500">Active work</p>
               <h2 id="priority-queue-title" className="mt-1 text-base font-semibold text-ink-700">Priority queue</h2>
-              <p className="mt-1 text-xs text-ink-500">
+              <p className="mt-1 text-xs leading-5 text-ink-600">
                 {usesIntelligenceQueue
                   ? "Ranked by protected operational intelligence; content-assessed priority is shown beside each request."
                   : "Sorted by reported priority until protected ranking is available; content assessment remains visible when ready."}
               </p>
             </div>
-            <Link href="/tickets" className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-semantic-primary transition-colors hover:bg-[var(--color-primary-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
-              View all <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
+            {!isEmptyActiveQueue && (
+              <Link href="/tickets" className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-linen-500 bg-linen-50 px-3.5 text-xs font-semibold text-ink-700 shadow-sm transition-colors hover:border-ink-400 hover:bg-linen-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2">
+                View all <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            )}
           </div>
 
           {queueLoading ? (
@@ -488,7 +509,41 @@ export default function DashboardPage() {
               {[0, 1, 2, 3].map((item) => <Skeleton key={item} className="h-16 w-full" />)}
             </div>
           ) : queue.length === 0 ? (
-            <EmptyState title="The active queue is clear" description="New and reopened tickets will appear here in operational priority order." icon={<CheckCircle2 className="h-5 w-5" />} className="m-5" />
+            <EmptyState
+              density="compact"
+              title="The active queue is clear"
+              description={
+                inactiveCount > 0
+                  ? "New and reopened tickets will appear here in operational priority order. Closed and historical tickets remain available in the full list."
+                  : "New and reopened tickets will appear here in operational priority order."
+              }
+              icon={<CheckCircle2 className="h-5 w-5" />}
+              action={
+                canCreateTicket || inactiveCount > 0 ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    {canCreateTicket && (
+                      <Button onClick={() => setNewTicketOpen(true)} leadingIcon={<Plus className="h-4 w-4" />}>
+                        New ticket
+                      </Button>
+                    )}
+                    {inactiveCount > 0 && (
+                      <Link
+                        href="/tickets"
+                        className={cn(
+                          "inline-flex min-h-10 items-center justify-center gap-2 rounded-md border px-4 text-sm font-semibold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-linen-50",
+                          canCreateTicket
+                            ? "border-linen-500 bg-linen-50 text-ink-700 hover:border-ink-400 hover:bg-linen-200"
+                            : "border-transparent bg-ink-700 text-white hover:bg-ink-600"
+                        )}
+                      >
+                        View all tickets <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                      </Link>
+                    )}
+                  </div>
+                ) : undefined
+              }
+              className="m-4 sm:m-5"
+            />
           ) : (
             <>
               <div className="divide-y divide-linen-300 xl:hidden">
@@ -504,14 +559,14 @@ export default function DashboardPage() {
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="inline-grid h-7 w-7 shrink-0 place-items-center rounded-full bg-linen-200 font-mono text-xs font-medium text-ink-600">{index + 1}</span>
                         <TicketPriorityIndicator ticket={ticket} compact className="max-w-28 shrink" />
-                        {index === 0 && <span className="font-mono text-[9px] font-medium uppercase tracking-[0.09em] text-semantic-primary">Recommended</span>}
+                        {index === 0 && <span className="font-mono text-xs font-medium uppercase tracking-[0.06em] text-semantic-primary">Recommended</span>}
                         <TicketStatusBadge status={ticket.status} className="ml-auto max-w-[8rem]" />
                       </div>
                       <Link href={`/tickets/${ticket.id}`} className="mt-2.5 block text-ink-700 hover:text-semantic-primary hover:underline"><ListText text={ticket.subject} lines={2} className="text-sm font-semibold leading-5" /></Link>
                       <TicketSentimentSubtitle ticket={ticket} />
-                      <ListText text={ranked ? intelligenceQueueReason(ranked) : deterministicQueueReason(ticket)} lines={2} className="mt-1 text-xs leading-5 text-ink-500" />
-                      <p className="mt-2 flex min-w-0 items-start gap-1.5 text-xs text-ink-500"><UserRound className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><ListText text={ticket.assignee_name || ticket.external_assignee_name || "Unassigned"} lines={2} /></p>
-                      <p className="mt-1 text-[11px] text-ink-400" title={ticketLastCommunicationAt(ticket) || undefined}>Updated {formatTimeAgo(ticketLastCommunicationAt(ticket))}</p>
+                      <ListText text={ranked ? intelligenceQueueReason(ranked) : deterministicQueueReason(ticket)} lines={2} className="mt-1 text-xs leading-5 text-ink-600" />
+                      <p className="mt-2 flex min-w-0 items-start gap-1.5 text-xs text-ink-600"><UserRound className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><ListText text={ticket.assignee_name || ticket.external_assignee_name || "Unassigned"} lines={2} /></p>
+                      <p className="mt-1 text-xs text-ink-500" title={ticketLastCommunicationAt(ticket) || undefined}>Updated {formatTimeAgo(ticketLastCommunicationAt(ticket))}</p>
                     </article>
                   );
                 })}
@@ -526,7 +581,7 @@ export default function DashboardPage() {
                     <col className="w-[19%]" />
                     {usesIntelligenceQueue ? <col className="w-20" /> : null}
                   </colgroup>
-                  <thead className="bg-linen-100 font-mono text-[10px] font-medium uppercase tracking-[0.09em] text-ink-500">
+                  <thead className="bg-linen-100 font-mono text-xs font-medium uppercase tracking-[0.06em] text-ink-600">
                     <tr>
                       <th scope="col" className="px-3 py-3 text-center">Rank</th>
                       <th scope="col" className="px-3 py-3">Request</th>
@@ -556,17 +611,17 @@ export default function DashboardPage() {
                                 <TicketSentimentSubtitle ticket={ticket} />
                               </div>
                             </div>
-                            <p className="mt-1 flex min-w-0 items-center gap-2 text-xs text-ink-500">
-                              {index === 0 && <span className="shrink-0 font-mono text-[9px] font-medium uppercase tracking-[0.09em] text-semantic-primary">Recommended</span>}
+                            <p className="mt-1 flex min-w-0 items-center gap-2 text-xs text-ink-600">
+                              {index === 0 && <span className="shrink-0 font-mono text-xs font-medium uppercase tracking-[0.06em] text-semantic-primary">Recommended</span>}
                               <ListText text={ranked ? intelligenceQueueReason(ranked) : deterministicQueueReason(ticket)} lines={2} className="min-w-0 flex-1" />
                             </p>
-                            <ListText text={`Requester: ${requesterName(ticket)}${requesterEmail(ticket) ? ` · ${requesterEmail(ticket)}` : ""}`} lines={2} className="mt-1 text-[11px] text-ink-500" />
-                            <p className="mt-0.5 text-[10px] text-ink-400">Created {formatTimeAgo(ticketCreatedAt(ticket))} · Last contact {formatTimeAgo(ticketLastCommunicationAt(ticket))}</p>
+                            <ListText text={`Requester: ${requesterName(ticket)}${requesterEmail(ticket) ? ` · ${requesterEmail(ticket)}` : ""}`} lines={2} className="mt-1 text-xs text-ink-600" />
+                            <p className="mt-0.5 text-xs text-ink-500">Created {formatTimeAgo(ticketCreatedAt(ticket))} · Last contact {formatTimeAgo(ticketLastCommunicationAt(ticket))}</p>
                           </td>
-                          <td className="min-w-0 px-3 py-4"><span className="flex min-w-0 items-start gap-1.5 text-xs text-ink-500"><UserRound className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><ListText text={ticket.assignee_name || ticket.external_assignee_name || "Unassigned"} lines={2} className="min-w-0 flex-1" /></span></td>
+                          <td className="min-w-0 px-3 py-4"><span className="flex min-w-0 items-start gap-1.5 text-xs text-ink-600"><UserRound className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><ListText text={ticket.assignee_name || ticket.external_assignee_name || "Unassigned"} lines={2} className="min-w-0 flex-1" /></span></td>
                           <td className="px-3 py-4"><TicketStatusBadge status={ticket.status} /></td>
                           {usesIntelligenceQueue ? (
-                            <td className="px-3 py-4 text-right">{ranked ? <span className="inline-flex items-baseline gap-1 whitespace-nowrap"><span className="font-mono text-sm font-medium tabular-nums text-ink-700">{Math.round(ranked.score)}</span><span className="text-[10px] uppercase text-ink-500">score</span></span> : "—"}</td>
+                            <td className="px-3 py-4 text-right">{ranked ? <span className="inline-flex items-baseline gap-1 whitespace-nowrap"><span className="font-mono text-sm font-medium tabular-nums text-ink-700">{Math.round(ranked.score)}</span><span className="text-xs uppercase text-ink-600">score</span></span> : "—"}</td>
                           ) : null}
                         </tr>
                       );
@@ -581,12 +636,15 @@ export default function DashboardPage() {
         <aside
           aria-labelledby="workload-context-title"
           data-overview-section="workload-context"
-          className="min-w-0 self-start overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm xl:col-start-2 xl:row-start-2"
+          className={cn(
+            "min-w-0 self-start overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm",
+            isEmptyActiveQueue ? "xl:col-start-2 xl:row-start-1" : "xl:col-start-2 xl:row-start-2"
+          )}
         >
           <div className="border-b border-linen-300 px-5 py-4">
-            <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-ink-400">Operational context</p>
+            <p className="font-mono text-xs font-medium uppercase tracking-[0.09em] text-ink-500">Operational context</p>
             <h2 id="workload-context-title" className="mt-1 text-base font-semibold text-ink-700">Workload context</h2>
-            <p className="mt-1 text-xs leading-5 text-ink-500">Supporting signals for the current queue.</p>
+            <p className="mt-1 text-xs leading-5 text-ink-600">Supporting signals for the current queue.</p>
           </div>
           <div className="grid divide-y divide-linen-300 sm:grid-cols-3 sm:divide-x sm:divide-y-0 xl:grid-cols-1 xl:divide-x-0 xl:divide-y">
             <ContextMetric
