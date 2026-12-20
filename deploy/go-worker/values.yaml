@@ -1,0 +1,22 @@
+worker:
+  enabled: false
+config:
+  appMode: production
+  deploymentClass: production
+  loginRequired: true
+  cookieSecure: true
+  extra:
+    TICKETY_SCHEDULER_ENABLED: "false"
+    ITSM_PROVIDER: standalone
+    AUTO_TRIAGE_ENABLED: "false"
+    AUTO_SUMMARIZE_ENABLED: "false"
+    AUTO_RESOLVE_ENABLED: "false"
+    AUTO_ROUTE_ENABLED: "false"
+networkPolicy:
+  enabled: true
+  allowPublicHttpsEgress: false
+postgresql:
+  enabled: true
+  persistence:
+    enabled: true
+    size: 4Gi

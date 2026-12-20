@@ -273,11 +273,13 @@ def prioritize_score(
     t: TicketRecord,
     now: Optional[datetime] = None,
     terminal_statuses: Optional[Collection[str]] = None,
+    *,
+    risk: int | None = None,
 ) -> int:
     """Composite "next best ticket to work on" score (0-100)."""
     now = now or datetime.utcnow()
     score = PRIORITY_WEIGHT.get(t.priority, 25)
-    score += escalation_risk(t, now, terminal_statuses) * 0.4
+    score += (risk if risk is not None else escalation_risk(t, now, terminal_statuses)) * 0.4
     # Age pressure: how far through its SLA window the case is.
     sla_h = SLA_HOURS.get(t.priority, DEFAULT_SLA_HOURS)
     age = _age_hours(t, now, terminal_statuses)

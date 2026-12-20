@@ -13,6 +13,16 @@ and imports Confluence Cloud pages for review. Source systems remain read-only.
 Built with FastAPI, Next.js, and PostgreSQL. Runs with Docker Compose or
 Kubernetes/Helm.
 
+## Go version
+
+**We plan to make the Go version Tickety’s main version.** Development is
+underway on the [go-version branch](https://github.com/bellchu/tickety/tree/go-version).
+
+The [Go worker](go-worker/README.md) currently scores escalation risk in
+batches for the authenticated Operations Overview and can process offline
+backfill snapshots. The Python API still handles access control and database
+queries. Standard deployments currently use Python for scoring.
+
 ## Atlassian Cloud
 
 Open **Settings → Integrations** as an administrator. Use an account with read

@@ -11367,9 +11367,9 @@ def _serialize_attention_ticket(
     ticket: TicketRecord,
     now: datetime,
     terminal_statuses: set[str],
+    risk: int,
 ) -> Dict[str, Any]:
     sla = intel.sla_status(ticket, now, terminal_statuses)
-    risk = intel.escalation_risk(ticket, now, terminal_statuses)
     priority = (ticket.priority or "").strip() or "Unspecified"
     reasons: List[str] = []
     if sla["status"] == "breached":
@@ -11399,7 +11399,7 @@ def _serialize_attention_ticket(
         "is_unassigned": _ticket_is_unassigned(ticket),
         "escalation_risk": risk,
         "priority_score": intel.prioritize_score(
-            ticket, now, terminal_statuses
+            ticket, now, terminal_statuses, risk=risk
         ),
         "age_hours": round(
             intel._age_hours(ticket, now, terminal_statuses), 2
@@ -11472,12 +11472,26 @@ async def intel_overview(
         *_intelligence_candidate_order()
     ).limit(_INTELLIGENCE_EVIDENCE_ROW_LIMIT).all()
 
+    overview_tickets = {t.id: t for t in (*candidates, *unassigned_candidates)}
+    go_enabled = os.getenv("TICKETY_GO_RISK") == "1"
+    if go_enabled:
+        from .go_risk import score_active
+
+        try:
+            risks = await score_active(overview_tickets, now, terminal_statuses)
+        except (OSError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail="Risk scoring unavailable") from exc
+    else:
+        risks = {
+            key: intel.escalation_risk(ticket, now, terminal_statuses)
+            for key, ticket in overview_tickets.items()
+        }
     attention = [
-        _serialize_attention_ticket(ticket, now, terminal_statuses)
+        _serialize_attention_ticket(ticket, now, terminal_statuses, risks[ticket.id])
         for ticket in candidates
     ]
     unassigned_items = [
-        _serialize_attention_ticket(ticket, now, terminal_statuses)
+        _serialize_attention_ticket(ticket, now, terminal_statuses, risks[ticket.id])
         for ticket in unassigned_candidates
     ]
     attention.sort(key=lambda item: (
@@ -11566,6 +11580,7 @@ async def intel_overview(
     return {
         "generated_at": now.isoformat(),
         "posture": posture,
+        **({"risk_engine": "go"} if go_enabled else {}),
         "scope": {
             "window_days": window_days,
             "cutoff_at": cutoff.isoformat(),
