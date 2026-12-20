@@ -13,6 +13,12 @@ and imports Confluence Cloud pages for review. Source systems remain read-only.
 Built with FastAPI, Next.js, and PostgreSQL. Runs with Docker Compose or
 Kubernetes/Helm.
 
+## Go version
+
+The [go-version branch](https://github.com/bellchu/tickety/tree/go-version)
+is where we are developing an experimental Go ticket worker. The Python API
+and worker remain the production defaults. No deployment changes are required.
+
 ## Atlassian Cloud
 
 Open **Settings → Integrations** as an administrator. Use an account with read
