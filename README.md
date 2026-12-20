@@ -16,8 +16,10 @@ Kubernetes/Helm.
 ## Go version
 
 The [go-version branch](https://github.com/bellchu/tickety/tree/go-version)
-is where we are developing an experimental Go ticket worker. The Python API
-and worker remain the production defaults. No deployment changes are required.
+includes an [experimental Go worker](go-worker/README.md) for escalation
+risk. It can score the authenticated Operations Overview in one batch or
+process an offline backfill snapshot. The Python API still handles access
+control and database queries. Standard deployments keep Python scoring.
 
 ## Atlassian Cloud
 

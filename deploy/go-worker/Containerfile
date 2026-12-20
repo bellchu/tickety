@@ -1,0 +1,7 @@
+ARG BACKEND_IMAGE
+FROM ${BACKEND_IMAGE}
+COPY --chown=10001:10001 app/backend/ /app/app/backend/
+COPY tickety-risk /usr/local/bin/tickety-risk
+ARG BUILD_SHA
+ARG BUILD_TIME
+ENV BUILD_SHA=${BUILD_SHA} BUILD_TIME=${BUILD_TIME} TICKETY_GO_RISK=1

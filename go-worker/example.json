@@ -1,0 +1,23 @@
+{
+  "as_of": "2026-12-01T12:00:00Z",
+  "terminal_statuses": ["Done"],
+  "tickets": [
+    {
+      "id": "INC-42",
+      "updated_at": "2026-12-01T11:00:00Z",
+      "external_created_at": "2026-12-01T06:00:00Z",
+      "has_ai_reasoning": true,
+      "status": "Open",
+      "priority": "P1",
+      "sentiment": "Moderate",
+      "mood": "concerned",
+      "complexity": 2
+    },
+    {
+      "id": "INC-43",
+      "updated_at": "2026-12-01T10:00:00Z",
+      "has_ai_reasoning": true,
+      "status": "Done"
+    }
+  ]
+}
