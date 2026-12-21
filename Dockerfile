@@ -33,7 +33,7 @@ USER 10001:10001
 CMD ["uvicorn", "app.backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 # Stage 2: Build Next.js frontend
-FROM node:26.15.0-alpine AS frontend-builder
+FROM node:26.15.1-alpine AS frontend-builder
 ARG NPM_VERSION=12.2.3
 WORKDIR /frontend
 COPY app/frontend-next/package.json app/frontend-next/package-lock.json* ./
@@ -53,7 +53,7 @@ RUN npm run verify:production-routes && rm -rf .next/cache
 LABEL com.tickety.build-stage="frontend"
 
 # Stage 3: Frontend runtime (Node)
-FROM node:26.15.0-alpine AS frontend
+FROM node:26.15.1-alpine AS frontend
 ARG NPM_VERSION=12.2.3
 WORKDIR /app
 COPY --from=frontend-builder /frontend/package.json /frontend/package-lock.json* ./
