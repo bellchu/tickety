@@ -237,6 +237,67 @@ if [[ $SKIP_BUILD == false ]]; then
     "$ROOT_DIR"
 fi
 
+render_frontend() {
+  helm template "$RELEASE" "$CHART_DIR" --namespace "$NAMESPACE" \
+    --kube-version 1.25.0 "${HELM_VALUE_ARGS[@]}" --show-only templates/frontend.yaml |
+    kubectl create --dry-run=client --validate=strict -f - -o "$1"
+}
+
+stage_frontend_assets() {
+  local deployment state owner version active previous assets first second volume mount retiring pod
+  local identity='{.metadata.annotations.meta\.helm\.sh/release-name}{"|"}{.metadata.resourceVersion}'
+  identity+='{"|"}{.spec.template.spec.containers[?(@.name=="frontend")].image}'
+  identity+='{"|"}{.spec.template.spec.initContainers[?(@.name=="previous-assets")].image}'
+  deployment=$(render_frontend name | grep '^deployment.apps/')
+  state=$(kubectl get "$deployment" --namespace "$NAMESPACE" --ignore-not-found \
+    -o "jsonpath=$identity")
+  if [[ -z $state ]]; then
+    HELM_VALUE_ARGS+=(--set-string frontend.previousImage=)
+    return
+  fi
+  IFS='|' read -r owner version active previous <<<"$state"
+  if [[ $owner != "$RELEASE" || -z $version || -z $active ]]; then
+    echo "Cannot identify the frontend owned by release $RELEASE." >&2
+    return 1
+  fi
+  if [[ $active == "$FRONTEND_REPOSITORY:$IMAGE_TAG" ]]; then
+    HELM_VALUE_ARGS+=(--set-string "frontend.previousImage=$previous")
+    return
+  fi
+  HELM_VALUE_ARGS+=(--set-string "frontend.previousImage=$active")
+  local fields='{.spec.template.spec.initContainers[?(@.name=="previous-assets")]}'
+  fields+='{"|"}{.spec.template.spec.initContainers[?(@.name=="current-assets")]}'
+  fields+='{"|"}{.spec.template.spec.volumes[?(@.name=="frontend-assets")]}'
+  fields+='{"|"}{.spec.template.spec.containers[?(@.name=="frontend")].volumeMounts[?(@.name=="frontend-assets")]}{"\n"}'
+  assets=$(render_frontend "jsonpath=$fields" | grep '^{')
+  IFS='|' read -r first second volume mount <<<"$assets"
+  if [[ -z $first || -z $second || -z $volume || -z $mount ]]; then
+    echo "Missing frontend asset staging configuration." >&2
+    return 1
+  fi
+  echo "Staging both builds' static files before switching frontend pages..."
+  kubectl patch "$deployment" --namespace "$NAMESPACE" --type=strategic --patch "
+metadata:
+  resourceVersion: \"$version\"
+spec:
+  template:
+    spec:
+      initContainers: [$first, $second]
+      volumes: [$volume]
+      containers:
+        - name: frontend
+          volumeMounts: [$mount]"
+  kubectl rollout status "$deployment" --namespace "$NAMESPACE" --timeout "$HELM_TIMEOUT"
+  retiring=$(kubectl get pods --namespace "$NAMESPACE" \
+    -l "app.kubernetes.io/instance=$RELEASE,app.kubernetes.io/component=frontend" \
+    -o jsonpath='{range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{"\n"}{end}')
+  for pod in $retiring; do
+    kubectl wait --namespace "$NAMESPACE" --for=delete "pod/$pod" --timeout "$HELM_TIMEOUT"
+  done
+}
+
+stage_frontend_assets
+
 HELM_ARGS=(
   upgrade --install "$RELEASE" "$CHART_DIR"
   --namespace "$NAMESPACE"

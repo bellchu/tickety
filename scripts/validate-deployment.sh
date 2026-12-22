@@ -113,6 +113,9 @@ if require_or_skip "$REQUIRE_HELM" helm; then
     --set ingress.enabled=true --set ingress.host=tickety.example.test >"$temporary_dir/ingress.yaml"
   helm template tickety "$CHART_DIR" --namespace tickety --kube-version 1.25.0 \
     --set backup.enabled=true >"$temporary_dir/backup.yaml"
+  helm template tickety "$CHART_DIR" --namespace tickety --kube-version 1.25.0 \
+    --set-string frontend.previousImage=registry.example.com/frontend:previous \
+    --set-string frontend.image.tag=incoming >"$temporary_dir/upgrade.yaml"
   echo "Helm chart rendering passed."
 fi
 
@@ -124,7 +127,7 @@ for candidate in python3 python; do
   fi
 done
 if [[ -n $yaml_python && -n ${temporary_dir:-} ]]; then
-  "$yaml_python" - "$temporary_dir/production.yaml" "$temporary_dir/ingress.yaml" "$temporary_dir/backup.yaml" <<'PY'
+  "$yaml_python" - "$temporary_dir/production.yaml" "$temporary_dir/ingress.yaml" "$temporary_dir/backup.yaml" "$temporary_dir/upgrade.yaml" <<'PY'
 from pathlib import Path
 import sys
 import yaml
@@ -138,6 +141,30 @@ for filename in sys.argv[1:]:
             raise SystemExit(f"{filename}:{index}: resource is not a mapping")
         if not {"apiVersion", "kind", "metadata"} <= document.keys():
             raise SystemExit(f"{filename}:{index}: missing Kubernetes resource fields")
+    frontend, = (doc for doc in documents if doc["kind"] == "Deployment"
+                 and doc["metadata"]["labels"]["app.kubernetes.io/component"] == "frontend")
+    pod = frontend["spec"]["template"]["spec"]
+    runtime, = (container for container in pod["containers"] if container["name"] == "frontend")
+    copies = [c for c in pod.get("initContainers", []) if c["name"].endswith("-assets")]
+    mounts = [m for m in runtime["volumeMounts"] if m["name"] == "frontend-assets"]
+    volumes = [v for v in pod["volumes"] if v["name"] == "frontend-assets"]
+    if Path(filename).name != "upgrade.yaml":
+        if copies or mounts or volumes:
+            raise SystemExit("A fresh installation must serve its own static directory")
+        continue
+    if [(c["name"], c["image"]) for c in copies] != [
+        ("previous-assets", "registry.example.com/frontend:previous"),
+        ("current-assets", runtime["image"]),
+    ]:
+        raise SystemExit("Upgrade must copy the previous frontend before the incoming frontend")
+    for copy in copies:
+        if (copy["command"] != ["cp", "-R", "/app/.next/static/.", "/assets/"]
+                or copy["volumeMounts"] != [{"name": "frontend-assets", "mountPath": "/assets"}]):
+            raise SystemExit("Only public Next.js static files belong in the shared directory")
+    if (len(volumes) != 1 or not volumes[0].get("emptyDir", {}).get("sizeLimit")
+            or mounts != [{"name": "frontend-assets", "mountPath": "/app/.next/static", "readOnly": True}]):
+        raise SystemExit("Frontend needs a bounded, read-only static directory during upgrades")
+print("Frontend fresh install and rolling asset checks passed.")
 print("Rendered Kubernetes YAML structure passed.")
 PY
 elif [[ $REQUIRE_YAML == true ]]; then

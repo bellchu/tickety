@@ -1,3 +1,5 @@
+{{- $image := printf "%s:%s" .Values.frontend.image.repository (.Values.frontend.image.tag | default .Chart.AppVersion) }}
+{{- $previous := .Values.frontend.previousImage }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -57,9 +59,35 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+      {{- if $previous }}
+      initContainers:
+        {{- range $source := list (dict "name" "previous-assets" "image" $previous) (dict "name" "current-assets" "image" $image) }}
+        - name: {{ $source.name }}
+          image: {{ $source.image | quote }}
+          imagePullPolicy: {{ $.Values.frontend.image.pullPolicy }}
+          command: ["cp", "-R", "/app/.next/static/.", "/assets/"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 16Mi
+            limits:
+              cpu: 250m
+              memory: 64Mi
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: frontend-assets
+              mountPath: /assets
+        {{- end }}
+      {{- end }}
       containers:
         - name: frontend
-          image: {{ printf "%s:%s" .Values.frontend.image.repository (.Values.frontend.image.tag | default .Chart.AppVersion) | quote }}
+          image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
           envFrom:
             - configMapRef:
@@ -118,7 +146,17 @@ spec:
               mountPath: /tmp
             - name: next-cache
               mountPath: /app/.next/cache
+            {{- if $previous }}
+            - name: frontend-assets
+              mountPath: /app/.next/static
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if $previous }}
+        - name: frontend-assets
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- end }}
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

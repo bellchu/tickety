@@ -42,6 +42,7 @@
       "required": ["replicaCount", "image", "service"],
       "properties": {
         "replicaCount": { "type": "integer", "minimum": 1 },
+        "previousImage": { "type": "string" },
         "image": { "$ref": "#/definitions/image" },
         "service": {
           "type": "object",

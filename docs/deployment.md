@@ -99,6 +99,21 @@ Use `--skip-build --tag TAG` only when both immutable images already exist in
 the registry. Do not place database URLs, provider keys, SSO secrets, registry
 tokens, or private keys in the values file.
 
+### Frontend upgrades
+
+When the frontend image changes, the installer first rolls the current frontend
+with both images' public Next.js files. It waits for the original pods to exit
+before Helm switches the pages to the new image. A browser can then load a page
+from either version and request its scripts or styles from any ready replica.
+Each pod mounts the combined files read-only from a bounded temporary volume.
+The next upgrade drops files older than the outgoing build.
+
+Keep both immutable frontend images pullable for pod restarts. The operator
+needs permission to patch the release's frontend Deployment and watch pods.
+If staging fails, check the init containers and correct the image or scheduling
+problem before rerunning the installer. Staging leaves the running application
+image unchanged. Direct Helm upgrades skip the staging step.
+
 ## Verification
 
 Run the offline deployment checks before committing deployment changes:

@@ -30,6 +30,7 @@ worker:
 
 frontend:
   replicaCount: 1
+  previousImage: ""
   image:
     repository: tickety-frontend
     tag: latest
