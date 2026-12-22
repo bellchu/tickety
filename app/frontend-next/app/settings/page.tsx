@@ -24,6 +24,7 @@ import {
   Power, KeyRound, Link2, SlidersHorizontal,
   Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
+import { SecretField } from "@/components/settings/SecretField";
 import { SettingsSaveBar } from "@/components/settings/SettingsSaveBar";
 import { DirectorySearch } from "@/components/settings/DirectorySearch";
 import { DirectoryRefreshNotice, useDirectoryRefresh } from "@/components/admin/DirectoryRefresh";
@@ -579,15 +580,22 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          {activeProvider?.env_keys.map((ek) => (
+          {activeProvider?.env_keys.map((ek) => ek.secret ? (
+            <SecretField
+              key={ek.key}
+              label={ek.label}
+              value={form[ek.key] as string}
+              onChange={(value) => handleChange(ek.key, value)}
+              placeholder={ek.placeholder}
+              disabled={productionOperationalSettingsReadOnly}
+            />
+          ) : (
             <Field key={ek.key} label={<DeploymentManagedLabel label={ek.label} managed={productionOperationalSettingsReadOnly} />} ready={keyReady(ek.key)}>
               {ek.key === "FOUNDRY_AUTH_METHOD" ? (
                 <select value={(form.FOUNDRY_AUTH_METHOD as string) || "api_key"} onChange={(e) => handleChange("FOUNDRY_AUTH_METHOD", e.target.value)} className="input-base" disabled={productionOperationalSettingsReadOnly}>
                   <option value="api_key">API key</option>
                   <option value="entra">Microsoft Entra ID</option>
                 </select>
-              ) : ek.secret ? (
-                <SecretInput value={(form[ek.key as keyof SettingsType] as string) || ""} onChange={(v) => handleChange(ek.key as keyof SettingsType, v)} placeholder={ek.placeholder} disabled={productionOperationalSettingsReadOnly} />
               ) : (
                 <input type="text" value={(form[ek.key as keyof SettingsType] as string) || ""} onChange={(e) => handleChange(ek.key as keyof SettingsType, e.target.value)} placeholder={ek.placeholder} className="input-base" disabled={productionOperationalSettingsReadOnly} />
               )}
@@ -700,9 +708,7 @@ export default function SettingsPage() {
               <Field label="Account email">
                 <input className="input-base" type="email" value={form.JIRA_EMAIL || ""} onChange={(e) => handleChange("JIRA_EMAIL", e.target.value)} />
               </Field>
-              <Field label="API token" ready={keyReady("JIRA_API_TOKEN")}>
-                <SecretInput value={form.JIRA_API_TOKEN || ""} onChange={(v) => handleChange("JIRA_API_TOKEN", v)} placeholder="Paste API token" />
-              </Field>
+              <SecretField label="Jira API token" value={form.JIRA_API_TOKEN} onChange={(v) => handleChange("JIRA_API_TOKEN", v)} placeholder="Paste API token" />
             </div>
             <AtlassianConnectionTest product="Jira" check={jiraCheck} />
             <AtlassianSyncPanel provider="Jira" ready={jiraReady} dirty={isDirty} />
@@ -752,9 +758,7 @@ export default function SettingsPage() {
               </div>
 
               {freshserviceAuthMode === "api" ? (
-                <Field label={<DeploymentManagedLabel label="Freshservice API Key" managed={productionOperationalSettingsReadOnly} />} ready={keyReady("FRESHSERVICE_API_KEY")}>
-                  <SecretInput value={form.FRESHSERVICE_API_KEY || ""} onChange={(v) => handleChange("FRESHSERVICE_API_KEY", v)} placeholder="Paste API key" disabled={productionOperationalSettingsReadOnly} />
-                </Field>
+                <SecretField label="Freshservice API key" value={form.FRESHSERVICE_API_KEY} onChange={(v) => handleChange("FRESHSERVICE_API_KEY", v)} placeholder="Paste API key" disabled={productionOperationalSettingsReadOnly} />
               ) : (
                 <FreshserviceOAuthSetup form={form} onChange={handleChange} keyReady={keyReady} productionSettingsReadOnly={productionOperationalSettingsReadOnly} />
               )}
@@ -777,9 +781,7 @@ export default function SettingsPage() {
                       <option value="occasional">Occasional</option>
                     </select>
                   </Field>
-                  <Field label={<DeploymentManagedLabel label="Webhook Secret" managed={productionOperationalSettingsReadOnly} />} ready={keyReady("WEBHOOK_SECRET")}>
-                    <SecretInput value={form.WEBHOOK_SECRET || ""} onChange={(v) => handleChange("WEBHOOK_SECRET", v)} placeholder="Shared secret" disabled={productionOperationalSettingsReadOnly} />
-                  </Field>
+                  <SecretField label="Webhook secret" value={form.WEBHOOK_SECRET} onChange={(v) => handleChange("WEBHOOK_SECRET", v)} placeholder="Shared secret" disabled={productionOperationalSettingsReadOnly} />
                   <Field label="Sync Interval" ready={Boolean(form.SYNC_INTERVAL_SECONDS?.trim())}>
                     <input type="number" min={10} value={form.SYNC_INTERVAL_SECONDS || ""} onChange={(e) => handleChange("SYNC_INTERVAL_SECONDS", e.target.value)} placeholder="60" className="input-base" />
                   </Field>
@@ -837,9 +839,7 @@ export default function SettingsPage() {
               <Field label="Account email">
                 <input className="input-base" type="email" value={form.CONFLUENCE_EMAIL || ""} onChange={(e) => handleChange("CONFLUENCE_EMAIL", e.target.value)} />
               </Field>
-              <Field label="API token" ready={keyReady("CONFLUENCE_API_TOKEN")}>
-                <SecretInput value={form.CONFLUENCE_API_TOKEN || ""} onChange={(v) => handleChange("CONFLUENCE_API_TOKEN", v)} placeholder="Paste API token" />
-              </Field>
+              <SecretField label="Confluence API token" value={form.CONFLUENCE_API_TOKEN} onChange={(v) => handleChange("CONFLUENCE_API_TOKEN", v)} placeholder="Paste API token" />
             </div>
           <AtlassianConnectionTest product="Confluence" check={confluenceCheck} />
           <label className="flex items-center gap-2 text-sm text-ink-700">
@@ -917,9 +917,7 @@ export default function SettingsPage() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
-            <Field label="SendGrid API key" ready={keyReady("SENDGRID_API_KEY")}>
-              <SecretInput value={form.SENDGRID_API_KEY || ""} onChange={(value) => handleChange("SENDGRID_API_KEY", value)} placeholder="SG.…" />
-            </Field>
+            <SecretField label="SendGrid API key" value={form.SENDGRID_API_KEY} onChange={(value) => handleChange("SENDGRID_API_KEY", value)} placeholder="SG.…" />
             <Field label="Verified sender email" ready={Boolean(form.SENDGRID_FROM_EMAIL?.trim())}>
               <input type="email" value={form.SENDGRID_FROM_EMAIL || ""} onChange={(event) => handleChange("SENDGRID_FROM_EMAIL", event.target.value)} placeholder="support@example.com" className="input-base" />
             </Field>
@@ -1050,9 +1048,7 @@ export default function SettingsPage() {
               <Field label="Client ID">
                 <input type="text" value={form.SSO_CLIENT_ID || ""} onChange={(e) => handleChange("SSO_CLIENT_ID", e.target.value)} placeholder="OIDC client ID" className="input-base" />
               </Field>
-              <Field label="Client Secret">
-                <SecretInput value={form.SSO_CLIENT_SECRET || ""} onChange={(v) => handleChange("SSO_CLIENT_SECRET", v)} placeholder="OIDC client secret" />
-              </Field>
+              <SecretField label="SSO client secret" value={form.SSO_CLIENT_SECRET} onChange={(v) => handleChange("SSO_CLIENT_SECRET", v)} placeholder="OIDC client secret" />
               {ssoProviderType === "oidc" && (
                 <Field label="Discovery URL">
                   <input type="text" value={form.SSO_DISCOVERY_URL || ""} onChange={(e) => handleChange("SSO_DISCOVERY_URL", e.target.value)} placeholder="https://identity.example/.well-known/openid-configuration" className="input-base" />
@@ -1271,12 +1267,8 @@ function FreshserviceOAuthSetup({
         <Field label="Redirect URI" ready={Boolean(form.FRESHSERVICE_OAUTH_REDIRECT_URI?.trim())}>
           <input type="text" value={form.FRESHSERVICE_OAUTH_REDIRECT_URI || ""} onChange={(e) => onChange("FRESHSERVICE_OAUTH_REDIRECT_URI", e.target.value)} placeholder="http://localhost:8000/oauth/callback" className="input-base" />
         </Field>
-        <Field label="OAuth Client ID" ready={keyReady("FRESHSERVICE_OAUTH_CLIENT_ID")}>
-          <SecretInput value={form.FRESHSERVICE_OAUTH_CLIENT_ID || ""} onChange={(v) => onChange("FRESHSERVICE_OAUTH_CLIENT_ID", v)} placeholder="Client ID" />
-        </Field>
-        <Field label={<DeploymentManagedLabel label="OAuth Client Secret" managed={productionSettingsReadOnly} />} ready={keyReady("FRESHSERVICE_OAUTH_CLIENT_SECRET")}>
-          <SecretInput value={form.FRESHSERVICE_OAUTH_CLIENT_SECRET || ""} onChange={(v) => onChange("FRESHSERVICE_OAUTH_CLIENT_SECRET", v)} placeholder="Client secret" disabled={productionSettingsReadOnly} />
-        </Field>
+        <SecretField label="OAuth client ID" value={form.FRESHSERVICE_OAUTH_CLIENT_ID} onChange={(v) => onChange("FRESHSERVICE_OAUTH_CLIENT_ID", v)} placeholder="Client ID" />
+        <SecretField label="OAuth client secret" value={form.FRESHSERVICE_OAUTH_CLIENT_SECRET} onChange={(v) => onChange("FRESHSERVICE_OAUTH_CLIENT_SECRET", v)} placeholder="Client secret" disabled={productionSettingsReadOnly} />
       </div>
 
       <Field label="OAuth Scopes" ready={Boolean(form.FRESHSERVICE_OAUTH_SCOPES?.trim())}>
@@ -1376,29 +1368,6 @@ function OffPill() {
     <span className="inline-flex shrink-0 items-center rounded-full border border-linen-400 bg-linen-100 px-2 py-0.5 text-[11px] font-semibold text-ink-400">
       Off
     </span>
-  );
-}
-
-// ═══ Secret Input ═════════════════════════════════════════════
-
-function SecretInput({ value, onChange, placeholder, disabled = false }: { value: string; onChange: (v: string) => void; placeholder?: string; disabled?: boolean }) {
-  const [reveal, setReveal] = useState(false);
-  const isMasked = value.includes("****");
-  return (
-    <div className="flex gap-2">
-      <input
-        type={reveal ? "text" : "password"}
-        value={isMasked ? "" : value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={isMasked ? "•••• stored, type to replace" : placeholder}
-        className="input-base flex-1"
-        disabled={disabled}
-      />
-      <button type="button" aria-pressed={reveal} onClick={() => setReveal((r) => !r)} disabled={disabled} className="px-3 rounded-lg border border-linen-400 text-xs text-ink-500 hover:bg-linen-200 disabled:cursor-not-allowed disabled:opacity-60">
-        <span className="sr-only">{reveal ? "Hide secret value" : "Show secret value"}</span>
-        <span aria-hidden="true">{reveal ? "Hide" : "Show"}</span>
-      </button>
-    </div>
   );
 }
 

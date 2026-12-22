@@ -40,7 +40,10 @@ export function editSettings(
 ) {
   const next = { ...current };
   for (const [key, value] of Object.entries(changes)) {
-    if (value === (baseline[key] ?? "") && !Object.hasOwn(pending ?? {}, key)) {
+    const original = baseline[key] ?? "";
+    const secret = typeof baseline[`${key}__set`] === "boolean" || original === "****";
+    const noReplacement = secret && (!value || value.includes("****"));
+    if (noReplacement || (value === original && !Object.hasOwn(pending ?? {}, key))) {
       delete next[key];
     } else {
       next[key] = value;
