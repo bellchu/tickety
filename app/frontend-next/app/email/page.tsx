@@ -1,19 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useDebouncedCallback } from "use-debounce";
+import { useQuery } from "@tanstack/react-query";
 import {
-  CheckCircle2,
   Mail,
   Search,
-  Send,
   ShieldCheck,
   UserRound,
   Users,
   X,
 } from "lucide-react";
 import { Alert, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
+import { EmailSendBar, useEmailDelivery } from "@/components/email/EmailDelivery";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 import { api } from "@/lib/api";
 import type { EmailAudience, EmailRecipient } from "@/lib/types";
@@ -34,6 +34,8 @@ export default function EmailPage() {
   const [audience, setAudience] = useState<EmailAudience>("agents");
   const [search, setSearch] = useState("");
   const [directorySearch, setDirectorySearch] = useState("");
+  const searchDirectory = useDebouncedCallback((search: string) => setDirectorySearch(search.trim()), 300);
+  const searchPending = directorySearch !== search.trim();
   const [selected, setSelected] = useState<EmailRecipient[]>([]);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
@@ -45,38 +47,42 @@ export default function EmailPage() {
   });
   const recipientsQuery = useQuery({
     queryKey: ["email-recipients", audience, directorySearch],
-    queryFn: () => api.getEmailRecipients(audience, directorySearch),
-    enabled: emailAccess,
+    queryFn: ({ signal }) => api.getEmailRecipients(audience, directorySearch, signal),
+    enabled: emailAccess && !searchPending,
   });
-  const sendMutation = useMutation({
-    mutationFn: api.sendEmail,
-    onSuccess: () => {
-      setSelected([]);
-      setSubject("");
-      setBody("");
-    },
+  const delivery = useEmailDelivery(() => {
+    setSelected([]);
+    setSubject("");
+    setBody("");
   });
 
   const selectedIds = useMemo(() => new Set(selected.map((recipient) => recipient.id)), [selected]);
-  const recipients = recipientsQuery.data?.recipients ?? [];
-  const configured = statusQuery.data?.configured === true;
+  const directory = searchPending || recipientsQuery.isError ? undefined : recipientsQuery.data;
+  const recipients = directory?.recipients ?? [];
+  const configured = statusQuery.isSuccess && statusQuery.data.configured;
+  const canSend = configured && selected.length > 0 && Boolean(subject.trim() && body.trim()) && !delivery.pending;
   const isAdmin = authQuery.data?.role.toLowerCase() === "admin";
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDirectorySearch(search.trim()), 300);
-    return () => window.clearTimeout(timer);
-  }, [search]);
+  function changeSearch(value: string) {
+    setSearch(value);
+    if (value.trim()) {
+      searchDirectory(value);
+    } else {
+      searchDirectory.cancel();
+      setDirectorySearch("");
+    }
+  }
 
   const changeAudience = (nextAudience: EmailAudience) => {
+    if (nextAudience === audience) return;
     setAudience(nextAudience);
     setSelected([]);
-    setSearch("");
-    setDirectorySearch("");
-    sendMutation.reset();
+    changeSearch("");
+    delivery.clearNotice();
   };
 
   const toggleRecipient = (recipient: EmailRecipient) => {
-    sendMutation.reset();
+    delivery.clearNotice();
     setSelected((current) => {
       if (current.some((item) => item.id === recipient.id)) {
         return current.filter((item) => item.id !== recipient.id);
@@ -87,7 +93,7 @@ export default function EmailPage() {
   };
 
   const selectVisible = () => {
-    sendMutation.reset();
+    delivery.clearNotice();
     setSelected((current) => {
       const next = [...current];
       const ids = new Set(next.map((recipient) => recipient.id));
@@ -142,19 +148,8 @@ export default function EmailPage() {
         </Alert>
       )}
 
-      {sendMutation.isSuccess && (
-        <Alert variant="success" title="Email accepted by SendGrid">
-          <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4" />{sendMutation.data.recipient_count} private deliver{sendMutation.data.recipient_count === 1 ? "y" : "ies"} accepted.</span>
-        </Alert>
-      )}
-      {sendMutation.isError && (
-        <Alert variant="danger" title="Email was not sent">
-          {sendMutation.error instanceof Error ? sendMutation.error.message : "SendGrid did not accept the message."}
-        </Alert>
-      )}
-
       <div className="grid gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm" aria-labelledby="email-recipient-heading">
+        <fieldset disabled={delivery.pending} className="min-w-0 overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm" aria-labelledby="email-recipient-heading">
           <div className="border-b border-linen-400 p-4 sm:p-5">
             <h2 id="email-recipient-heading" className="text-sm font-semibold text-ink-700">Choose recipients</h2>
             <p className="mt-1 text-xs leading-5 text-ink-500">Select up to {MAX_RECIPIENTS} recipients from one audience per message.</p>
@@ -165,18 +160,18 @@ export default function EmailPage() {
             <label className="relative mt-4 block">
               <span className="sr-only">Search {audience}</span>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-              <input className="input-base input-search w-full" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${audience} by name, email, or title`} />
+              <input className="input-base input-search w-full" type="search" value={search} onChange={(event) => changeSearch(event.target.value)} placeholder={`Search ${audience} by name, email, or title`} />
             </label>
           </div>
 
           <div className="flex items-center justify-between border-b border-linen-300 bg-linen-100 px-4 py-2.5 text-xs text-ink-500">
-            <span>{recipientsQuery.data ? `${recipientsQuery.data.total}${recipientsQuery.data.truncated ? "+" : ""} matching · ${selected.length} selected` : "Loading directory…"}</span>
+            <span role="status">{directory ? `${directory.total}${directory.truncated ? "+" : ""} matching` : recipientsQuery.isError && !searchPending ? "Directory unavailable" : "Loading directory…"} · {selected.length} selected</span>
             <button type="button" onClick={selectVisible} disabled={!recipients.length || selected.length >= MAX_RECIPIENTS} className="font-semibold text-semantic-primary hover:underline disabled:opacity-50">Select visible</button>
           </div>
 
           <div className="max-h-[30rem] overflow-y-auto">
-            {recipientsQuery.data?.truncated && <p className="border-b border-linen-300 bg-amber-50 px-4 py-2 text-xs text-amber-800">Showing the first matches. Refine your search to find someone else.</p>}
-            {recipientsQuery.isLoading ? (
+            {directory?.truncated && <p className="border-b border-linen-300 bg-amber-50 px-4 py-2 text-xs text-amber-800">Showing the first matches. Refine your search to find someone else.</p>}
+            {searchPending || recipientsQuery.isLoading ? (
               <div className="space-y-2 p-4">{[1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-14 w-full" />)}</div>
             ) : recipientsQuery.isError ? (
               <ErrorState className="m-4" title="Recipient directory unavailable" description="No addresses were loaded." onRetry={() => void recipientsQuery.refetch()} retrying={recipientsQuery.isFetching} />
@@ -200,13 +195,14 @@ export default function EmailPage() {
               </div>
             )}
           </div>
-        </section>
+        </fieldset>
 
         <form
           className="rounded-2xl border border-linen-400 bg-linen-50 p-4 shadow-sm sm:p-5"
           onSubmit={(event) => {
             event.preventDefault();
-            sendMutation.mutate({
+            if (!canSend) return;
+            delivery.send({
               audience,
               recipient_ids: selected.map((recipient) => recipient.id),
               subject: subject.trim(),
@@ -216,23 +212,23 @@ export default function EmailPage() {
         >
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-sm font-semibold text-ink-700">Compose message</h2>
+              <h2 id="email-message-heading" className="text-sm font-semibold text-ink-700">Compose message</h2>
               <p className="mt-1 text-xs leading-5 text-ink-500">Plain-text delivery with your Tickety OPS Tower identity added to the footer.</p>
             </div>
             <span className="rounded-full border border-linen-400 bg-linen-100 px-2.5 py-1 text-[11px] font-semibold capitalize text-ink-500">{audience}</span>
           </div>
 
-          <div className="mt-5 space-y-4">
+          <fieldset disabled={delivery.pending} aria-labelledby="email-message-heading" className="mt-5 min-w-0 space-y-4">
             <div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-medium text-ink-700">To</span>
-                {selected.length > 0 && <button type="button" className="text-xs font-semibold text-ink-400 hover:text-ink-600" onClick={() => setSelected([])}>Clear all</button>}
+                {selected.length > 0 && <button type="button" className="text-xs font-semibold text-ink-400 hover:text-ink-600" onClick={() => { delivery.clearNotice(); setSelected([]); }}>Clear all</button>}
               </div>
               <div className="mt-2 min-h-14 rounded-lg border border-linen-400 bg-linen-100 p-2">
                 {selected.length === 0 ? <span className="px-1 text-xs text-ink-400">Choose recipients from the directory.</span> : (
                   <div className="flex flex-wrap gap-1.5">
                     {selected.slice(0, 6).map((recipient) => (
-                      <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient)} className="inline-flex max-w-full items-center gap-1 rounded-full border border-clay-400/30 bg-clay-50 px-2 py-1 text-xs font-medium text-clay-700" title={`Remove ${recipient.name}`}>
+                      <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient)} className="inline-flex max-w-full items-center gap-1 rounded-full border border-clay-400/30 bg-clay-50 px-2 py-1 text-xs font-medium text-clay-700" aria-label={`Remove ${recipient.name} (${recipient.email})`}>
                         <span className="min-w-0 whitespace-normal break-words [overflow-wrap:anywhere]">{recipient.name}</span><X className="h-3 w-3 shrink-0" aria-hidden="true" />
                       </button>
                     ))}
@@ -240,7 +236,7 @@ export default function EmailPage() {
                       <summary className="cursor-pointer text-xs font-semibold text-ink-500">{selected.length - 6} more recipient{selected.length - 6 === 1 ? "" : "s"}</summary>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {selected.slice(6).map((recipient) => (
-                          <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient)} className="inline-flex max-w-full items-center gap-1 rounded-full border border-clay-400/30 bg-clay-50 px-2 py-1 text-xs font-medium text-clay-700" title={`Remove ${recipient.name}`}>
+                          <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient)} className="inline-flex max-w-full items-center gap-1 rounded-full border border-clay-400/30 bg-clay-50 px-2 py-1 text-xs font-medium text-clay-700" aria-label={`Remove ${recipient.name} (${recipient.email})`}>
                             <span className="min-w-0 whitespace-normal break-words [overflow-wrap:anywhere]">{recipient.name}</span><X className="h-3 w-3 shrink-0" aria-hidden="true" />
                           </button>
                         ))}
@@ -253,23 +249,18 @@ export default function EmailPage() {
 
             <label className="block">
               <span className="text-sm font-medium text-ink-700">Subject</span>
-              <input className="input-base mt-2 w-full" required maxLength={200} value={subject} onChange={(event) => { setSubject(event.target.value); sendMutation.reset(); }} placeholder="How can we help?" />
+              <input className="input-base mt-2 w-full" required maxLength={200} value={subject} onChange={(event) => { setSubject(event.target.value); delivery.clearNotice(); }} placeholder="How can we help?" />
               <span className="mt-1 block text-right text-[11px] text-ink-400">{subject.length}/200</span>
             </label>
 
             <label className="block">
               <span className="text-sm font-medium text-ink-700">Message</span>
-              <textarea className="input-base mt-2 min-h-64 w-full resize-y py-3" required maxLength={50000} value={body} onChange={(event) => { setBody(event.target.value); sendMutation.reset(); }} placeholder="Write a clear message…" />
+              <textarea className="input-base mt-2 min-h-64 w-full resize-y py-3" required maxLength={50000} value={body} onChange={(event) => { setBody(event.target.value); delivery.clearNotice(); }} placeholder="Write a clear message…" />
               <span className="mt-1 block text-right text-[11px] text-ink-400">{body.length.toLocaleString()}/50,000</span>
             </label>
-          </div>
+          </fieldset>
 
-          <div className="mt-5 flex flex-col gap-3 border-t border-linen-300 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs leading-5 text-ink-400">Each recipient gets an independent delivery; addresses are never shared in To or CC fields.</p>
-            <Button type="submit" disabled={!configured || selected.length === 0 || !subject.trim() || !body.trim()} pending={sendMutation.isPending} pendingLabel="Sending…" leadingIcon={<Send className="h-4 w-4" />}>
-              Send email
-            </Button>
-          </div>
+          <EmailSendBar delivery={delivery} count={selected.length} enabled={canSend} />
         </form>
       </div>
     </PageFrame>

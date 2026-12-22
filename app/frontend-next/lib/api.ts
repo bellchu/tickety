@@ -354,11 +354,11 @@ export const api = {
     ),
   getEmailStatus: () =>
     fetchAPI<import("./types").EmailProviderStatus>("/email/status"),
-  getEmailRecipients: (audience: import("./types").EmailAudience, search = "") => {
+  getEmailRecipients: (audience: import("./types").EmailAudience, search = "", signal?: AbortSignal) => {
     const params = new URLSearchParams({ audience, limit: "100" });
     if (search.trim()) params.set("search", search.trim());
     return fetchAPI<import("./types").EmailRecipientList>(
-      `/email/recipients?${params.toString()}`
+      `/email/recipients?${params.toString()}`, { signal }
     );
   },
   sendEmail: (payload: import("./types").EmailSendInput) =>

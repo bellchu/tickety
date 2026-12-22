@@ -1,0 +1,71 @@
+"use client";
+
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Send } from "lucide-react";
+import { Alert, Button } from "@/components/ui";
+import { api, APIError } from "@/lib/api";
+import type { EmailSendInput } from "@/lib/types";
+
+const mutationKey = ["send-email"];
+
+export function useEmailDelivery(onAccepted: () => void) {
+  const client = useQueryClient();
+  const pending = useIsMutating({ mutationKey }) > 0;
+  const mutation = useMutation({
+    mutationKey,
+    retry: false,
+    mutationFn: async (message: EmailSendInput) => {
+      const result = await api.sendEmail(message);
+      if (result?.status !== "accepted" || !Number.isInteger(result.recipient_count) || result.recipient_count < 1) {
+        throw new Error("Send not confirmed");
+      }
+      return result.recipient_count;
+    },
+    onSuccess: onAccepted,
+  });
+
+  function send(message: EmailSendInput) {
+    if (!client.isMutating({ mutationKey })) mutation.mutate(message);
+  }
+
+  function clearNotice() {
+    if (mutation.isSuccess || mutation.isError) mutation.reset();
+  }
+
+  return { pending, send, clearNotice, accepted: mutation.data, error: mutation.error };
+}
+
+interface EmailSendBarProps {
+  delivery: ReturnType<typeof useEmailDelivery>;
+  count: number;
+  enabled: boolean;
+}
+
+export function EmailSendBar({ delivery, count, enabled }: EmailSendBarProps) {
+  const { pending, accepted, error } = delivery;
+  const rejected = error instanceof APIError && error.status >= 400 && error.status < 500;
+  const recipients = count === 1 ? "1 recipient" : `${count} recipients`;
+  return (
+    <div className="mt-5 flex flex-col gap-3 border-t border-linen-300 pt-4 sm:flex-row sm:items-center sm:justify-between">
+      {pending ? (
+        <p role="status" className="text-sm font-medium text-ink-600">{count ? `Sending to ${recipients}…` : "Sending email…"} Please wait.</p>
+      ) : error ? (
+        <Alert variant="danger" title={rejected ? "Email was not sent" : "Send not confirmed"} className="flex-row gap-2 p-3 text-xs">
+          {rejected ? error.message : "Check delivery before sending again to avoid duplicates."} Your draft is intact.
+        </Alert>
+      ) : accepted !== undefined ? (
+        <Alert variant="success" title="Email accepted by SendGrid" className="flex-row gap-2 p-3 text-xs">
+          {accepted} private {accepted === 1 ? "delivery" : "deliveries"} accepted.
+        </Alert>
+      ) : (
+        <p className="text-xs leading-5 text-ink-500">
+          {count > 0 && <strong className="block text-ink-700">{recipients}</strong>}
+          Each recipient gets a private copy.
+        </p>
+      )}
+      <Button type="submit" className="shrink-0" disabled={!enabled} pending={pending} pendingLabel="Sending…" leadingIcon={<Send className="h-4 w-4" />}>
+        Send email
+      </Button>
+    </div>
+  );
+}
