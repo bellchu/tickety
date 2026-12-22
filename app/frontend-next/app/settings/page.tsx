@@ -17,10 +17,11 @@ import {
 import { cn } from "@/lib/utils";
 import {
   Settings as SettingsIcon, Save, RefreshCw, CheckCircle2, AlertCircle,
-  Users, Download, Zap, Plus, Trash2, ShieldCheck, Activity,
+  Users, Zap, Plus, Trash2, ShieldCheck, Activity,
   Power, KeyRound, Link2, SlidersHorizontal,
   Mail, Search, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
+import { DirectoryRefreshNotice, useDirectoryRefresh } from "@/components/admin/DirectoryRefresh";
 import { AtlassianConnectionTest, useAtlassianTest } from "@/components/settings/AtlassianConnectionTest";
 import { AtlassianSyncPanel } from "@/components/settings/AtlassianSyncPanel";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
@@ -1611,26 +1612,8 @@ function InfoTile({ label, value, mono }: { label: string; value: string; mono?:
   );
 }
 
-// ═══ Agent Management Section ═══════════════════════════════
-
-function directorySyncErrorMessage(detail: string): string {
-  if (detail.endsWith(":account_suspended")) {
-    return "The Freshservice account is suspended. Reactivate it in Freshservice before refreshing this directory.";
-  }
-  if (detail === "external_agent_fetch_failed:http_status_403") {
-    return "Freshservice denied access to the agent directory. Verify the integration agent role and agent-read permission.";
-  }
-  if (detail === "external_requester_fetch_failed:http_status_403") {
-    return "Freshservice denied access to the requester directory. Verify the integration agent role and requester-read permission.";
-  }
-  if (detail.endsWith(":http_status_401")) {
-    return "Freshservice rejected the configured credential. Reconnect OAuth or replace the API key before refreshing.";
-  }
-  return detail;
-}
-
 function AgentSection() {
-  const queryClient = useQueryClient();
+  const directoryRefresh = useDirectoryRefresh();
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [userType, setUserType] = useState<"" | "agent" | "requester">("");
@@ -1640,33 +1623,12 @@ function AgentSection() {
     queryKey: ["external-users", search, userType, pageSize, offset],
     queryFn: () => api.getExternalUsers({ search, userType, limit: pageSize, offset }),
   });
-  const syncMut = useMutation({
-    mutationFn: api.syncExternalUsers,
-    onSuccess: () => {
-      setOffset(0);
-      void queryClient.invalidateQueries({ queryKey: ["external-users"] });
-    },
-  });
   const directory = directoryQuery.data;
   const users = directory?.users ?? [];
   const total = directory?.total ?? 0;
   const firstResult = total > 0 ? offset + 1 : 0;
   const lastResult = Math.min(offset + users.length, total);
   const hasFilters = Boolean(search || userType);
-  const result = syncMut.data?.result;
-  const syncErrorMessages = result
-    ? [...new Set(result.error_details.map(directorySyncErrorMessage))]
-    : [];
-  const summary = result
-    ? [
-        `${result.total.toLocaleString()} fetched`,
-        `${result.created.toLocaleString()} new`,
-        `${result.updated.toLocaleString()} updated`,
-        `${result.unchanged.toLocaleString()} unchanged`,
-        result.deactivated > 0 ? `${result.deactivated.toLocaleString()} deactivated` : null,
-        result.errors > 0 ? `${result.errors.toLocaleString()} errors` : null,
-      ].filter(Boolean).join(", ")
-    : null;
 
   useEffect(() => {
     if (directory && directory.total > 0 && directory.users.length === 0 && offset >= directory.total) {
@@ -1708,26 +1670,16 @@ function AgentSection() {
           </div>
         </div>
         <Button
-          type="button"
-          onClick={() => syncMut.mutate()}
-          disabled={syncMut.isPending}
-          leadingIcon={<Download className={cn("h-4 w-4", syncMut.isPending && "animate-pulse")} />}
+          onClick={directoryRefresh.refresh}
+          pending={directoryRefresh.pending}
+          pendingLabel="Refreshing…"
+          leadingIcon={<RefreshCw className="h-4 w-4" />}
         >
-          {syncMut.isPending ? "Refreshing…" : "Refresh directory"}
+          Refresh directory
         </Button>
       </div>
 
-      {syncMut.isError && (
-        <Alert variant="danger" title="Directory refresh failed">
-          {syncMut.error instanceof Error ? syncMut.error.message : "The provider directory could not be refreshed."}
-        </Alert>
-      )}
-      {result && (
-        <Alert variant={result.errors > 0 ? "warning" : "success"} title={result.errors > 0 ? "Refresh completed with errors" : "Directory refreshed"}>
-          {summary}
-          {syncErrorMessages.length > 0 && <span className="mt-1 block text-xs">{syncErrorMessages.slice(0, 3).join(" ")}</span>}
-        </Alert>
-      )}
+      <DirectoryRefreshNotice notice={directoryRefresh.notice} />
 
       <div className="space-y-3 rounded-xl border border-linen-400 bg-linen-50 p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

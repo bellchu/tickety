@@ -10,6 +10,7 @@ import { agentSearch, rosterCount } from "@/lib/agent-search";
 import { providerAvailability, providerSelection } from "@/lib/agent-identity";
 import { accountChanges, accountDraft, type AccountSave } from "@/lib/agent-account";
 import type { UserExternalIdentityLink, UserOut } from "@/lib/types";
+import { DirectoryRefreshNotice, useDirectoryRefresh } from "@/components/admin/DirectoryRefresh";
 import { AgentLinkDialog, type AgentLinkChange } from "@/components/admin/AgentLinkDialog";
 import { AgentAccessDialog, type AgentAccessChange } from "@/components/admin/AgentAccessDialog";
 import { SearchField } from "@/components/ui/SearchField";
@@ -484,11 +485,8 @@ function WorkIdentityDialog({
       }
     },
   });
-  const syncMutation = useMutation({
-    mutationFn: api.syncExternalUsers,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["external-users"] }),
-  });
-  const loading = searchPending || externalQuery.isFetching || syncMutation.isPending;
+  const directoryRefresh = useDirectoryRefresh();
+  const loading = searchPending || externalQuery.isFetching || directoryRefresh.pending;
   const ready = !searchError && !loading && externalQuery.isSuccess;
   const { choices, selected, replacing } = providerSelection(
     ready ? externalQuery.data.users : [], allLinks, user.id, selectedId,
@@ -535,7 +533,7 @@ function WorkIdentityDialog({
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={syncMutation.isPending}
+                    disabled={directoryRefresh.pending}
                     aria-label={`Unlink ${link.external_name} (${link.provider} #${link.external_id}) from ${user.name}`}
                     leadingIcon={<Unlink className="h-4 w-4" />}
                     onClick={(event) => {
@@ -629,18 +627,18 @@ function WorkIdentityDialog({
           size="sm"
           variant="secondary"
           leadingIcon={<RefreshCw className="h-3.5 w-3.5" />}
-          pending={syncMutation.isPending}
+          pending={directoryRefresh.pending}
           pendingLabel="Refreshing…"
           onClick={() => {
             setSelectedId("");
             setConflict("");
             searchRef.current?.focus();
-            syncMutation.mutate();
+            directoryRefresh.refresh();
           }}
         >
           Refresh provider directory
         </Button>
-        {syncMutation.isError && <p role="alert" className="text-xs text-semantic-danger">{syncMutation.error instanceof Error ? syncMutation.error.message : "Directory refresh failed."}</p>}
+        <DirectoryRefreshNotice notice={directoryRefresh.notice} />
       </div>
     </Dialog>
   );

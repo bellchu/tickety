@@ -1438,6 +1438,10 @@ export interface ExternalUserListParams {
   offset?: number;
 }
 
+export type ExternalUserSyncResponse =
+  | { status: "skipped"; reason: "directory_sync_already_running" }
+  | { status: "completed" | "completed_with_errors" | "failed"; run_id?: string; result: ExternalUserSyncResult };
+
 export interface ExternalUserSyncResult {
   created: number;
   updated: number;

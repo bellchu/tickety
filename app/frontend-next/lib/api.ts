@@ -294,7 +294,7 @@ export const api = {
     }>(`/admin/sync/fetch?${params.toString()}`, { method: "POST" });
   },
   syncExternalUsers: () =>
-    fetchAPI<{ status: string; result: import("./types").ExternalUserSyncResult }>(
+    fetchAPI<import("./types").ExternalUserSyncResponse>(
       "/admin/sync/external-users", { method: "POST" }
     ),
   getExternalUsers: (options: import("./types").ExternalUserListParams = {}) => {

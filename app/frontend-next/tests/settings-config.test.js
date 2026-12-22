@@ -5,14 +5,6 @@ const test = require("node:test");
 
 const settings = fs.readFileSync(path.join(__dirname, "..", "app", "settings", "page.tsx"), "utf8");
 
-test("directory refresh explains suspended and unauthorized provider access", () => {
-  assert.match(settings, /directorySyncErrorMessage/);
-  assert.match(settings, /The Freshservice account is suspended/);
-  assert.match(settings, /Freshservice denied access to the agent directory/);
-  assert.match(settings, /Freshservice rejected the configured credential/);
-  assert.match(settings, /new Set\(result\.error_details\.map\(directorySyncErrorMessage\)\)/);
-});
-
 test("ticket taxonomy controls inherit verified administrator access and fail closed", () => {
   assert.match(settings, /<StatusConfigSection canManage=\{canAccessSettings\} \/>/);
   assert.match(settings, /<PriorityConfigSection canManage=\{canAccessSettings\} \/>/);
