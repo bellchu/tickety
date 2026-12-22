@@ -804,10 +804,10 @@ export const api = {
     fetchAPI<import("./types").TicketPriorityConfig>("/config/priorities", { method: "POST", body: JSON.stringify(payload) }),
   deletePriorityConfig: (id: number) => fetchAPI<{ status: string }>(`/config/priorities/${id}`, { method: "DELETE" }),
   getNotificationConfig: () => fetchAPI<import("./types").NotificationConfig[]>("/config/notifications"),
-  updateNotificationConfig: (event: string, enabled: boolean, channels: string) =>
-    fetchAPI<import("./types").NotificationConfig>(`/config/notifications/${event}`, {
+  updateNotificationConfig: (event: string, enabled: boolean) =>
+    fetchAPI<import("./types").NotificationConfig>(`/config/notifications/${encodeURIComponent(event)}`, {
       method: "PATCH",
-      body: JSON.stringify({ enabled, channels }),
+      body: JSON.stringify({ enabled }),
     }),
   // Reports
   getReportSummary: (filters: import("./types").ReportFilters) =>

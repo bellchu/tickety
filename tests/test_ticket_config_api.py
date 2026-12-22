@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.backend import main
-from app.backend.database import Base, TicketPriorityConfigRecord, UserRecord, get_db
+from app.backend.database import Base, NotificationConfigRecord, TicketPriorityConfigRecord, UserRecord, get_db
 
 
 class TicketConfigApiTests(unittest.TestCase):
@@ -70,6 +70,24 @@ class TicketConfigApiTests(unittest.TestCase):
             403,
         )
         self.assertEqual(self.client.get("/config/notifications").status_code, 403)
+
+    def test_notification_switch_preserves_concurrent_channel_changes(self):
+        with self.session_factory() as db:
+            db.add(NotificationConfigRecord(event="new_ticket", label="New ticket", enabled=True, channels="in_app"))
+            db.commit()
+
+        path = "/config/notifications/new_ticket"
+        self.assertEqual(self.client.get("/config/notifications").json()[0]["channels"], "in_app")
+        self.assertEqual(self.client.patch(path, json={"channels": "email,webhook"}).status_code, 200)
+        for enabled in (False, False, True):
+            saved = self.client.patch(path, json={"enabled": enabled})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json()["channels"], "email,webhook")
+            self.assertEqual(saved.json()["enabled"], enabled)
+        self.current_role = "agent"
+        self.assertEqual(self.client.patch(path, json={"enabled": False}).status_code, 403)
+        self.current_role = "admin"
+        self.assertEqual(self.client.get("/config/notifications").json(), [saved.json()])
 
     def test_status_input_is_normalized_and_lifecycle_is_consistent(self):
         created = self.client.post(

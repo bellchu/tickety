@@ -24,6 +24,7 @@ import {
   Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
 import { MODEL_PROVIDERS, modelProviderId, switchModelProvider, validModelId, type ModelChoices } from "@/lib/model-options";
+import { NotificationSettings } from "@/components/settings/NotificationSettings";
 import { ProviderChoices } from "@/components/settings/ProviderChoices";
 import { SecretField } from "@/components/settings/SecretField";
 import { SettingsSaveBar } from "@/components/settings/SettingsSaveBar";
@@ -850,8 +851,9 @@ export default function SettingsPage() {
         {/* ═══ Custom Priorities ═══ */}
         <PriorityConfigSection canManage={canAccessSettings} />
 
-        {/* ═══ Notifications ═══ */}
-        <NotificationSection />
+        <SettingsSection id="settings-notifications" title="Notifications" subtitle="Turn alerts on or off for each event. Each change saves immediately.">
+          <NotificationSettings />
+        </SettingsSection>
         </SettingsTabPanel>
         )}
 
@@ -2265,52 +2267,5 @@ function PriorityConfigSection({ canManage }: { canManage: boolean }) {
         onConfirm={() => { if (canManage && !accessDenied && deleting) deleteMut.mutate(deleting.id); }}
       />
     </>
-  );
-}
-
-// ═══ Notification Config Section ═════════════════════════════
-
-function NotificationSection() {
-  const queryClient = useQueryClient();
-  const { data: notifs, isLoading } = useQuery({ queryKey: ["notif-config"], queryFn: api.getNotificationConfig });
-  const updateMut = useMutation({
-    mutationFn: ({ event, enabled, channels }: { event: string; enabled: boolean; channels: string }) =>
-      api.updateNotificationConfig(event, enabled, channels),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notif-config"] }),
-  });
-
-  return (
-    <SettingsSection title="Notifications" subtitle="Configure which events trigger alerts and through which channels">
-      {isLoading ? (
-        <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
-      ) : (
-        <div className="space-y-2">
-          {(notifs || []).map((n) => (
-            <div key={n.event} className="flex items-center justify-between rounded border border-linen-400 p-3">
-              <div>
-                <p className="text-sm font-medium text-ink-600">{n.label}</p>
-                <p className="text-xs text-ink-400">{n.event} · {n.channels}</p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={n.enabled}
-                aria-label={`${n.label} notifications`}
-                disabled={updateMut.isPending}
-                onClick={() => updateMut.mutate({ event: n.event, enabled: !n.enabled, channels: n.channels })}
-                className="group inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 sm:h-8"
-              >
-                <span className={cn(
-                  "flex h-5 w-10 items-center rounded-full transition-colors",
-                  n.enabled ? "justify-end bg-moss-500" : "justify-start bg-linen-400",
-                )} aria-hidden="true">
-                  <span className="mx-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all" />
-                </span>
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </SettingsSection>
   );
 }

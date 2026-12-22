@@ -2,7 +2,7 @@ export const SETTINGS_TABS = [
   { id: "overview", label: "Overview", hash: "settings-status", description: "Readiness and administration entry points" },
   { id: "ai", label: "AI", hash: "settings-ai", description: "Models, global automation switches, and maintenance" },
   { id: "integrations", label: "Integrations", hash: "settings-ticketing", description: "Ticket sources, Confluence, SLA, and identities" },
-  { id: "workspace", label: "Workspace", hash: "settings-workspace", description: "Branding and ticket taxonomy" },
+  { id: "workspace", label: "Workspace", hash: "settings-workspace", description: "Branding, ticket taxonomy and notifications" },
   { id: "email", label: "Email", hash: "settings-email", description: "Outbound delivery and sender identity" },
   { id: "access", label: "Access", hash: "settings-access", description: "Authentication, SSO, users, and roles" },
 ] as const;
@@ -12,6 +12,7 @@ export type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
 const SECTION_TABS: Record<string, SettingsTabId> = {
   "settings-automation": "ai",
   "settings-ai-maintenance": "ai",
+  "settings-notifications": "workspace",
   "settings-directory": "integrations",
   "settings-system": "ai",
 };

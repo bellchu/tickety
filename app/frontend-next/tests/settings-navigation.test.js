@@ -8,6 +8,7 @@ test("each settings tab and nested link resolves to its own visible section", ()
     ...SETTINGS_TABS.map(({ hash, id }) => [hash, id]),
     ["settings-automation", "ai"],
     ["settings-ai-maintenance", "ai"],
+    ["settings-notifications", "workspace"],
     ["settings-directory", "integrations"],
   ];
   for (const [target, tab] of sections) {
