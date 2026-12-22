@@ -617,6 +617,43 @@ class AgentWorkspaceTests(unittest.TestCase):
             is_active=True,
         )
 
+    def test_provider_picker_filters_all_mappings_before_counting_and_paging(self):
+        self._as_admin()
+        linked = self.client.put("/admin/agent-identity-links/agent-local", json={"external_user_id": "external-alice"})
+        self.assertEqual(linked.status_code, 200, linked.text)
+        path = "/admin/external-users"
+        headers = {"Sec-Fetch-Site": "same-origin"}
+
+        def directory(**params):
+            response = self.client.get(path, params={"user_type": "agent", "limit": 1, **params}, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        self.assertEqual(directory()["total"], 2)
+        available = directory(unlinked_only=True)
+        self.assertEqual(available["total"], 1)
+        self.assertFalse(available["has_more"])
+        self.assertEqual([item["id"] for item in available["users"]], ["external-bob"])
+        for search in ("alice", "1001", "alice@example.com", "%", "_"):
+            with self.subTest(search=search):
+                self.assertEqual(directory(unlinked_only=True, search=search)["total"], 0)
+        self.assertEqual(directory(unlinked_only=True, search="1002")["total"], 1)
+        self.assertEqual(directory(unlinked_only=True, offset=1)["users"], [])
+        link, = self.client.get("/admin/agent-identity-links").json()
+        response = self.client.delete(f"/admin/agent-identity-links/agent-local/{link['id']}")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(directory(unlinked_only=True)["total"], 2)
+        self.assertTrue(directory(unlinked_only=True)["has_more"])
+
+    def test_supervisor_directory_access_does_not_include_account_link_status(self):
+        self.current_user.role = "supervisor"
+        path = "/admin/external-users"
+        headers = {"Sec-Fetch-Site": "same-origin"}
+        with patch.object(main.settings_module, "is_demo_mode", return_value=False):
+            self.assertEqual(self.client.get(path, headers=headers).status_code, 200)
+            response = self.client.get(path, params={"unlinked_only": True}, headers=headers)
+            self.assertEqual(response.status_code, 403)
+
     def test_admin_can_create_and_audit_an_explicit_identity_link(self):
         self._as_admin()
         response = self.client.put("/admin/agent-identity-links/agent-local", json={

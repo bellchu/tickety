@@ -17,9 +17,11 @@ test("agent routes expose trustworthy loading, identity, and account recovery st
   assert.match(roster, /aria-label=\{`Purge \$\{user.name\}/);
   assert.match(roster, /type="submit" form=\{formId\}/);
   assert.match(roster, /<form id=\{formId\}/);
-  assert.match(roster, /setDirectorySearch\(directorySearchInput\.trim\(\)\), 300/);
-  assert.match(roster, /search: directorySearch, limit: 200/);
-  assert.match(roster, /externalQuery\.data\?\.has_more/);
+  assert.match(roster, /function useAgentSearch\(\)[\s\S]*agentSearch\(search, debouncedSearch\)[\s\S]*setDebouncedSearch\(term\), 300/);
+  assert.match(roster, /function WorkIdentityDialog[\s\S]*= useAgentSearch\(\);/);
+  assert.match(roster, /unlinkedOnly: true, search: debouncedSearch, limit: 200/);
+  assert.match(roster, /enabled: !searchError && !searchPending/);
+  assert.match(roster, /externalQuery\.data\.has_more/);
   assert.match(roster, /api\.getUsersPage\(\{/);
   assert.match(roster, /isActive: true,[\s\S]*limit: USER_PAGE_SIZE/);
   assert.match(roster, /isActive: false,[\s\S]*limit: USER_PAGE_SIZE/);

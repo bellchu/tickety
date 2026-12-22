@@ -31,6 +31,7 @@ export function AgentLinkDialog({ change, user, returnFocusRef, onCancel, onConf
       }, links => links && [...links.filter(link => link.id !== saved.id), saved]);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] }),
+        queryClient.invalidateQueries({ queryKey: ["external-users", "agent-identity-picker"] }),
         queryClient.invalidateQueries({ queryKey: ["agent-workspace"] }),
       ]);
       onSaved(`Linked ${saved.external_name} (${saved.provider} #${saved.external_id}) to ${user.name} (${account}).`);

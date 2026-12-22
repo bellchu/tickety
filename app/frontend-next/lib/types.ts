@@ -1431,6 +1431,7 @@ export interface ExternalUserListResponse {
 }
 
 export interface ExternalUserListParams {
+  unlinkedOnly?: boolean;
   search?: string;
   userType?: ExternalUserRecord["user_type"] | "";
   limit?: number;

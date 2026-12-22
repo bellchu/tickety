@@ -43,3 +43,20 @@ test("clearing returns keyboard focus to the field without submitting its form",
   button.onClick();
   assert.deepEqual(events, ["apps", "", "focus"]);
 });
+
+test("the visible provider label, dialog focus and clear action share one input", () => {
+  const events = [];
+  const inputRef = { current: { focus: () => events.push("focus") } };
+  const field = SearchField({
+    label: "Provider agents", showLabel: true, inputRef, value: "abc",
+    clearLabel: "Clear provider search", onChange: value => events.push(value),
+  });
+  const input = descendants(field, "input")[0].props;
+  const label = descendants(field, "label")[0].props;
+  assert.equal(label.htmlFor, input.id);
+  assert.equal(label.children, "Provider agents");
+  assert.equal(input.ref, inputRef);
+  assert.equal(input["aria-label"], undefined);
+  descendants(field, "button")[0].props.onClick();
+  assert.deepEqual(events, ["", "focus"]);
+});

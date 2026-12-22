@@ -2,12 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, Plus, RefreshCw, Search, ShieldCheck, Trash2, Unlink, UserCog, Users } from "lucide-react";
+import { ArrowDown, Plus, RefreshCw, ShieldCheck, Trash2, Unlink, UserCog, Users } from "lucide-react";
 import { Alert, Badge, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
 import { api, APIError } from "@/lib/api";
 import { canAccessAdministration, isDemoContext } from "@/lib/auth";
 import { agentSearch, rosterCount } from "@/lib/agent-search";
-import { providerSelection } from "@/lib/agent-identity";
+import { providerAvailability, providerSelection } from "@/lib/agent-identity";
 import { accountChanges, accountDraft, type AccountSave } from "@/lib/agent-account";
 import type { UserExternalIdentityLink, UserOut } from "@/lib/types";
 import { AgentLinkDialog, type AgentLinkChange } from "@/components/admin/AgentLinkDialog";
@@ -34,6 +34,26 @@ function initials(name: string) {
   return name.split(" ").filter(Boolean).map((part) => Array.from(part)[0]).slice(0, 2).join("").toUpperCase();
 }
 
+function useAgentSearch() {
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  const { term, error: searchError, pending: searchPending } = agentSearch(search, debouncedSearch);
+
+  useEffect(() => {
+    if (!searchPending) return;
+    const timer = window.setTimeout(() => setDebouncedSearch(term), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchPending, term]);
+
+  function onSearch(value: string) {
+    setSearch(value);
+    if (!value.trim()) setDebouncedSearch("");
+  }
+
+  return { search, onSearch, debouncedSearch, term, searchError, searchPending };
+}
+
 export default function AgentsPage() {
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const canManageUsers = canAccessAdministration(authQuery.data);
@@ -43,18 +63,9 @@ export default function AgentsPage() {
   const activeHeading = useRef<HTMLHeadingElement>(null);
   const inactiveHeading = useRef<HTMLHeadingElement>(null);
   const [linking, setLinking] = useState<UserOut | null>(null);
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [notice, setNotice] = useState<{ message: string; section?: "active" | "inactive" } | null>(null);
-
-  const { term, error: searchError, pending: searchPending } = agentSearch(search, debouncedSearch);
+  const { search, onSearch, debouncedSearch, term, searchError, searchPending } = useAgentSearch();
   const canSearch = canManageUsers && !searchError && !searchPending;
-
-  useEffect(() => {
-    if (!searchPending) return;
-    const timer = window.setTimeout(() => setDebouncedSearch(term), 300);
-    return () => window.clearTimeout(timer);
-  }, [searchPending, term]);
 
   const usersQuery = useInfiniteQuery({
     queryKey: ["users", "active", debouncedSearch],
@@ -183,10 +194,7 @@ export default function AgentsPage() {
           placeholder="Name, email, role or title"
           value={search}
           error={searchError}
-          onChange={(value) => {
-            setSearch(value);
-            if (!value.trim()) setDebouncedSearch("");
-          }}
+          onChange={onSearch}
         />
         {!searchError && (
           <div aria-live="polite" aria-atomic="true" className="flex flex-wrap gap-2 text-xs font-medium text-ink-600 sm:w-72">
@@ -443,18 +451,11 @@ function WorkIdentityDialog({
   const [unlinking, setUnlinking] = useState<UserExternalIdentityLink | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement>(null);
-  const [directorySearchInput, setDirectorySearchInput] = useState("");
-  const [directorySearch, setDirectorySearch] = useState("");
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDirectorySearch(directorySearchInput.trim()), 300);
-    return () => window.clearTimeout(timer);
-  }, [directorySearchInput]);
-  const tooLong = Array.from(directorySearchInput.trim()).length > 200;
-  const searchPending = directorySearchInput.trim() !== directorySearch;
+  const { search, onSearch, debouncedSearch, searchPending, searchError } = useAgentSearch();
   const externalQuery = useQuery({
-    queryKey: ["external-users", "agent-identity-picker", directorySearch],
-    queryFn: () => api.getExternalUsers({ userType: "agent", search: directorySearch, limit: 200 }),
-    enabled: !tooLong && !searchPending,
+    queryKey: ["external-users", "agent-identity-picker", debouncedSearch],
+    queryFn: () => api.getExternalUsers({ userType: "agent", unlinkedOnly: true, search: debouncedSearch, limit: 200 }),
+    enabled: !searchError && !searchPending,
   });
   const queryClient = useQueryClient();
   const unlink = useMutation({
@@ -464,13 +465,20 @@ function WorkIdentityDialog({
       queryClient.setQueriesData<UserExternalIdentityLink[]>(filter, links =>
         links?.filter(link => link.id !== removed.id || link.external_user_id !== removed.external_user_id)
       );
-      await queryClient.invalidateQueries(filter);
+      await Promise.all([
+        queryClient.invalidateQueries(filter),
+        queryClient.invalidateQueries({ queryKey: ["external-users", "agent-identity-picker"] }),
+        queryClient.invalidateQueries({ queryKey: ["agent-workspace"] }),
+      ]);
       returnFocusRef.current = searchRef.current;
       setUnlinking(null);
     },
     onError: async (failure) => {
       if (failure instanceof APIError && [404, 409].includes(failure.status)) {
-        await queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] }),
+          queryClient.invalidateQueries({ queryKey: ["external-users", "agent-identity-picker"] }),
+        ]);
         returnFocusRef.current = searchRef.current;
         setUnlinking(null);
       }
@@ -481,7 +489,7 @@ function WorkIdentityDialog({
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["external-users"] }),
   });
   const loading = searchPending || externalQuery.isFetching || syncMutation.isPending;
-  const ready = !tooLong && !loading && externalQuery.isSuccess;
+  const ready = !searchError && !loading && externalQuery.isSuccess;
   const { choices, selected, replacing } = providerSelection(
     ready ? externalQuery.data.users : [], allLinks, user.id, selectedId,
   );
@@ -489,6 +497,7 @@ function WorkIdentityDialog({
     <Dialog
       open
       onOpenChange={(open) => { if (!open) onClose(); }}
+      initialFocusRef={searchRef}
       title="Link provider work identity"
       description={`${user.name} (${user.email || user.id})`}
       footer={(
@@ -509,7 +518,7 @@ function WorkIdentityDialog({
       )}
     >
       <div className="space-y-4">
-        {conflict && <Alert variant="danger" title="Identity was not changed">{conflict}</Alert>}
+        {conflict && <Alert variant="danger" title="Link not saved">{conflict}</Alert>}
         {unlink.isSuccess && <Alert variant="success">Unlinked {unlink.variables.external_name} from {user.name}.</Alert>}
         {!unlinking && unlink.isError && <Alert variant="danger" title="Could not unlink identity">{unlink.error.message}</Alert>}
         {existingLinks.length > 0 && (
@@ -543,42 +552,55 @@ function WorkIdentityDialog({
             </div>
           </section>
         )}
-        <Field label="Search provider agents">
-          <span className="relative block">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-            <input
-              ref={searchRef}
-              type="search"
-              className="input-base input-search min-h-10"
-              value={directorySearchInput}
-              aria-invalid={tooLong}
-              aria-describedby={tooLong ? "provider-search-error" : undefined}
-              onChange={(event) => {
-                setConflict("");
-                setDirectorySearchInput(event.target.value);
-                setSelectedId("");
-              }}
-              placeholder="Name, email or provider ID"
-            />
-          </span>
-        </Field>
-        {tooLong && <p id="provider-search-error" role="alert" className="text-xs text-semantic-danger">Use 200 characters or fewer to search.</p>}
-        <Field label="Provider agent" required>
-          <select
-            className="input-base min-h-10"
-            value={selected?.id ?? ""}
-            onChange={(event) => {
-              setConflict("");
-              setSelectedId(event.target.value);
-            }}
-            disabled={!choices.length}
-          >
-            <option value="">{loading && !tooLong ? "Loading provider agents…" : "Select an agent identity"}</option>
-            {choices.map(external => (
-              <option key={external.id} value={external.id}>{external.name} · {external.provider} #{external.external_id} · {external.binding_id}</option>
-            ))}
-          </select>
-        </Field>
+        <SearchField
+          label="Search provider agents"
+          showLabel
+          inputRef={searchRef}
+          clearLabel="Clear provider search"
+          placeholder="Name, email, title or ID"
+          value={search}
+          error={searchError}
+          onChange={(value) => {
+            setConflict("");
+            setSelectedId("");
+            onSearch(value);
+          }}
+        />
+        {!searchError && (loading || ready) && (
+          <div className="min-h-17">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              {choices.length > 0 && (
+                <label htmlFor="provider-agent" className="text-sm font-medium text-ink-700">
+                  Provider agent <span className="text-semantic-danger">*</span>
+                </label>
+              )}
+              <p role="status" aria-atomic="true" className="text-xs leading-5 text-ink-600">
+                {ready
+                  ? providerAvailability(choices.length, externalQuery.data.total, externalQuery.data.has_more, debouncedSearch)
+                  : "Finding available agents…"}
+              </p>
+            </div>
+            {choices.length > 0 && (
+              <select
+                id="provider-agent"
+                className="input-base mt-2 min-h-10"
+                required
+                value={selected?.id ?? ""}
+                onChange={(event) => {
+                  setConflict("");
+                  setSelectedId(event.target.value);
+                }}
+              >
+                <option value="">Select an agent identity</option>
+                {choices.map(external => (
+                  <option key={external.id} value={external.id}>
+                    {external.name} · {external.provider} #{external.external_id} · {external.binding_id}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
         {selected && (
           <div role="status" className="rounded-lg border border-linen-300 bg-linen-100 p-3 text-sm text-ink-600 [overflow-wrap:anywhere]">
             <p className="font-semibold text-ink-700">{selected.name} · {selected.provider} #{selected.external_id}</p>
@@ -587,17 +609,22 @@ function WorkIdentityDialog({
             {replacing && <p className="mt-2 font-medium">Replaces {replacing.external_name} ({replacing.provider} #{replacing.external_id}).</p>}
           </div>
         )}
-        {!tooLong && !loading && externalQuery.isError && (
-          <Alert variant="warning" title="Provider agents unavailable" action={<Button size="sm" variant="secondary" onClick={() => void externalQuery.refetch()}>Retry search</Button>}>
+        {!searchError && !loading && externalQuery.isError && (
+          <Alert
+            variant="warning"
+            title="Provider agents unavailable"
+            action={(
+              <Button size="sm" variant="secondary" onClick={() => {
+                searchRef.current?.focus();
+                void externalQuery.refetch();
+              }}>
+                Retry search
+              </Button>
+            )}
+          >
             The provider directory could not be loaded.
           </Alert>
         )}
-        {ready && !choices.length && (
-          <Alert variant="info" title={directorySearch ? "No active unlinked agents match this search" : "No active unlinked provider agents"}>
-            {directorySearch ? "Try another name, email address, or provider ID." : "Refresh the directory to retrieve current provider agents and group memberships."}
-          </Alert>
-        )}
-        {ready && externalQuery.data?.has_more && <p className="text-xs leading-5 text-ink-400">More agents match than can be shown at once. Refine the search to find the intended identity.</p>}
         <Button
           size="sm"
           variant="secondary"
@@ -607,6 +634,7 @@ function WorkIdentityDialog({
           onClick={() => {
             setSelectedId("");
             setConflict("");
+            searchRef.current?.focus();
             syncMutation.mutate();
           }}
         >

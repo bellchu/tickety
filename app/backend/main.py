@@ -9384,13 +9384,21 @@ async def list_external_users(
     provider: Optional[str] = Query(None, max_length=64),
     user_type: Optional[str] = Query(None, pattern="^(agent|requester)$"),
     active: Optional[bool] = Query(True),
+    unlinked_only: bool = Query(False),
     search: Optional[str] = Query(None, max_length=200),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=1_000_000),
     db: Session = Depends(get_db),
-    _user: UserRecord = Depends(require_protected_ai_role("admin", "supervisor")),
+    user: UserRecord = Depends(require_protected_ai_role("admin", "supervisor")),
 ):
     query = db.query(ExternalUserRecord)
+    if unlinked_only:
+        if user.role != "admin":
+            raise HTTPException(status_code=403, detail="Only administrators can check work identity links")
+        linked = db.query(UserExternalIdentityLinkRecord.id).filter(
+            UserExternalIdentityLinkRecord.external_user_id == ExternalUserRecord.id,
+        ).exists()
+        query = query.filter(~linked)
     if binding_id:
         query = query.filter(ExternalUserRecord.binding_id == binding_id)
     if provider:
@@ -9416,7 +9424,7 @@ async def list_external_users(
             ))
     total = query.order_by(None).count()
     records = query.order_by(
-        ExternalUserRecord.user_type, ExternalUserRecord.name, ExternalUserRecord.external_id
+        ExternalUserRecord.user_type, ExternalUserRecord.name, ExternalUserRecord.external_id, ExternalUserRecord.id
     ).offset(offset).limit(limit).all()
     return {
         "users": [_external_user_payload(record) for record in records],

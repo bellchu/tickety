@@ -301,6 +301,7 @@ export const api = {
     const params = new URLSearchParams();
     if (options.search?.trim()) params.set("search", options.search.trim());
     if (options.userType) params.set("user_type", options.userType);
+    if (options.unlinkedOnly) params.set("unlinked_only", "true");
     if (options.limit != null) params.set("limit", String(options.limit));
     if (options.offset != null) params.set("offset", String(options.offset));
     return fetchAPI<import("./types").ExternalUserListResponse>(

@@ -52,7 +52,7 @@ function review(replacing, email) {
   return { calls, refresh, dialog: AgentLinkDialog(props).props };
 }
 
-test("same-name identities remain distinct on review and save waits for both refreshes", async () => {
+test("same-name identities remain distinct on review and save waits for all refreshes", async () => {
   for (const replacing of [previous, undefined]) {
     for (const email of ["sam@example.org", null]) {
       const { calls, refresh, dialog } = review(replacing, email);
@@ -68,6 +68,7 @@ test("same-name identities remain distinct on review and save waits for both ref
       assert.deepEqual(calls, [
         ["account", "next", replacing ? "prior" : null],
         ["agent-identity-links"],
+        ["external-users", "agent-identity-picker"],
         ["agent-workspace"],
       ]);
       refresh.resolve();

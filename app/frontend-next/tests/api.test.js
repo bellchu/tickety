@@ -523,3 +523,17 @@ test("link specifies the reviewed identity or an explicitly empty mapping", asyn
     assert.deepEqual(JSON.parse(options.body), { external_user_id: "candidate", expected_external_user_id: expected });
   }
 });
+
+test("the provider picker requests unlinked agents without changing general directory searches", async (t) => {
+  const { api } = loadApi();
+  const request = t.mock.method(global, "fetch", async () => new Response("{}"));
+  for (const unlinkedOnly of [true, false, undefined]) {
+    await api.getExternalUsers({ userType: "agent", search: "  Éva & Co  ", unlinkedOnly, limit: 200 });
+    const url = new URL(request.mock.calls.at(-1).arguments[0], "http://localhost");
+    assert.equal(url.pathname, "/api/admin/external-users");
+    assert.equal(url.searchParams.get("unlinked_only"), unlinkedOnly ? "true" : null);
+    assert.equal(url.searchParams.get("user_type"), "agent");
+    assert.equal(url.searchParams.get("search"), "Éva & Co");
+    assert.equal(url.searchParams.get("limit"), "200");
+  }
+});
