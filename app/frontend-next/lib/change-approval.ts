@@ -1,7 +1,12 @@
-import type { AuthContext, ChangeApproval, ChangeRecord } from "./types";
+import type { AuthContext, ChangeApproval, ChangeRecord, UserOut } from "./types";
 
 export const APPROVAL_OPEN_STATUSES = new Set(["Draft", "Submitted", "CAB Review"]);
 export type ChangeDecision = "approved" | "rejected";
+
+export function availableApprovers(users: UserOut[], change: ChangeRecord, approvals: ChangeApproval[]) {
+  const assigned = new Set(approvals.map((approval) => approval.approver_id));
+  return users.filter((user) => user.id !== change.requested_by && !assigned.has(user.id));
+}
 
 export function approvalDisplayName(approval: ChangeApproval) {
   return approval.approver_name || approval.approver_id || "Deleted account";

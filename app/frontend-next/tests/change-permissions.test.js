@@ -43,7 +43,6 @@ test("approval decisions require a pending review, an open change and an authori
     }
   }
   assert.match(changesPage, /canDecide=\{!refreshFailed && canDecideChangeApproval\(currentUser, current, approval\)\}/);
-  assert.match(changesPage, /!decided && canDecide &&/);
   assert.match(changesPage, /!decisionAllowed .*?throw new Error/);
 });
 
@@ -68,10 +67,11 @@ test("change controls expose only canonical forward lifecycle actions", () => {
 });
 
 test("approver assignment remains a manager-only write action", () => {
-  assert.match(changesPage, /\{canManage && APPROVAL_OPEN_STATUSES\.has\(current\.status\) && <div className="flex gap-2">/);
-  assert.match(changesPage, /canManage && usersUnavailable &&/);
-  assert.match(changesPage, /canManage && addMutation\.error &&/);
-  assert.match(changesPage, /description=\{canManage \? "Add the first reviewer/);
+  assert.match(changesPage, /const canAssign = canManage && APPROVAL_OPEN_STATUSES\.has\(current\.status\)/);
+  assert.match(changesPage, /\{canAssign && \(\s*<div className="flex gap-2">/);
+  assert.match(changesPage, /canAssign && usersUnavailable &&/);
+  assert.match(changesPage, /canAssign && addMutation\.error &&/);
+  assert.match(changesPage, /description=\{canAssign && !assignmentDisabled \? "Add the first reviewer/);
 });
 
 test("change register pages and searches on the server without hiding CAB review", () => {

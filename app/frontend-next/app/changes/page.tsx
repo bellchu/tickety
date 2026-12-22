@@ -8,8 +8,6 @@ import {
   Plus,
   Search,
   ShieldCheck,
-  ThumbsDown,
-  ThumbsUp,
   UserPlus,
 } from "lucide-react";
 import { api, APIError } from "@/lib/api";
@@ -17,10 +15,11 @@ import type { AuthContext, ChangeApproval, ChangeRecord, UserOut } from "@/lib/t
 import { cn, formatTimeAgo, priorityColor } from "@/lib/utils";
 import { formatLocalDateTime, resolvedLocalTimeZone } from "@/lib/date-time";
 import { changeSchedule, type ChangeTimeInput } from "@/lib/change-schedule";
-import { APPROVAL_OPEN_STATUSES, approvalDisplayName, canDecideChangeApproval, isPendingApproval, type ChangeDecision } from "@/lib/change-approval";
+import { APPROVAL_OPEN_STATUSES, approvalDisplayName, availableApprovers, canDecideChangeApproval, type ChangeDecision } from "@/lib/change-approval";
+import { ApprovalRow } from "@/components/changes/ApprovalRow";
 import { ChangeConfirmation } from "@/components/changes/ChangeConfirmation";
 import { ChangeTimeField } from "@/components/changes/ChangeTimeField";
-import { Alert, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, IconButton, ListText, Skeleton } from "@/components/ui";
+import { Alert, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
 import { RegisterActions, RegisterTitle } from "@/components/ui/RegisterActions";
 import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLayout";
 
@@ -219,6 +218,7 @@ export default function ChangesPage() {
         canManage={canManageChanges}
         users={eligibleUsers}
         usersUnavailable={canManageChanges && usersQuery.isError}
+        usersLoading={usersQuery.isLoading}
         onOpenChange={(open) => { if (!open) setViewing(null); }}
       />
     )}
@@ -379,12 +379,13 @@ function ChangeFormDialog({ open, change, users, usersUnavailable, onOpenChange,
   </Dialog>;
 }
 
-function ChangeDetailDialog({ change, currentUser, canManage, users, usersUnavailable, onOpenChange }: {
+function ChangeDetailDialog({ change, currentUser, canManage, users, usersUnavailable, usersLoading, onOpenChange }: {
   change: ChangeRecord;
   currentUser?: AuthContext;
   canManage: boolean;
   users: UserOut[];
   usersUnavailable: boolean;
+  usersLoading: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
@@ -408,6 +409,7 @@ function ChangeDetailDialog({ change, currentUser, canManage, users, usersUnavai
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["change-approvals", change.id] });
       setApproverId("");
+      approvalsHeading.current?.focus();
     },
   });
   const refreshChange = () => Promise.all([
@@ -422,12 +424,22 @@ function ChangeDetailDialog({ change, currentUser, canManage, users, usersUnavai
   const approvals = useMemo(() => approvalsQuery.data?.pages.flatMap((page) => page.approvals) ?? [], [approvalsQuery.data]);
   const current = detailQuery.data;
   const refreshFailed = detailQuery.isError || approvalsQuery.isRefetchError;
+  const canAssign = canManage && APPROVAL_OPEN_STATUSES.has(current.status);
+  const candidates = availableApprovers(users, current, approvals);
+  const selectedApprover = candidates.find((user) => user.id === approverId);
+  const loadingOptions = usersLoading || approvalsQuery.isLoading;
+  const assignmentDisabled = usersUnavailable || loadingOptions || !candidates.length || refreshFailed
+    || approvalsQuery.isError || addMutation.isPending;
+  const approverPrompt = loadingOptions ? "Loading…"
+    : usersUnavailable || approvalsQuery.isError ? "Unavailable"
+    : candidates.length ? "Select approver" : "No other reviewers";
   const selected = decision && approvals.find((item) => item.id === decision.approval.id && item.approver_id === decision.approval.approver_id);
   const decisionAllowed = selected && !refreshFailed && canDecideChangeApproval(currentUser, current, selected);
   return <>
     <Dialog
       open
       onOpenChange={onOpenChange}
+      dismissible={!addMutation.isPending}
       title={current.title}
       description={`Change ${current.id.slice(0, 8).toUpperCase()}`}
       className="max-w-3xl"
@@ -451,31 +463,111 @@ function ChangeDetailDialog({ change, currentUser, canManage, users, usersUnavai
           <NarrativeCard label="Rollback plan" value={current.rollback_plan} />
           <NarrativeCard label="Test plan" value={current.test_plan} />
         </div>
-        <section className="border-t border-linen-400 pt-5"><div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><h3 ref={approvalsHeading} tabIndex={-1} className="text-sm font-semibold text-ink-800">Approvals</h3><p className="mt-1 text-xs text-ink-500" aria-live="polite">{approvals.length ? `${approvals.length} ${approvals.length === 1 ? "approval" : "approvals"} loaded${approvalsQuery.hasNextPage ? "; more available" : ""}.` : "Named decisions create an accountable review trail."}</p></div>{canManage && APPROVAL_OPEN_STATUSES.has(current.status) && <div className="flex gap-2"><label className="min-w-0 flex-1 sm:w-56"><span className="sr-only">Select approver</span><select className="input-base min-h-10" value={approverId} onChange={(event) => setApproverId(event.target.value)} disabled={usersUnavailable}><option value="">Select approver</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><Button size="sm" leadingIcon={<UserPlus className="h-4 w-4" />} pending={addMutation.isPending} pendingLabel="Adding…" disabled={!approverId || usersUnavailable} onClick={() => addMutation.mutate(approverId)}>Add</Button></div>}</div>
-        {canManage && usersUnavailable && <Alert className="mt-4" variant="warning" title="Approver directory unavailable">Existing decisions remain visible, but new approvers cannot be added.</Alert>}{canManage && addMutation.error && <Alert className="mt-4" variant="danger" title="Approver was not added">{errorMessage(addMutation.error)}</Alert>}
-        {refreshFailed && (
-          <Alert className="mt-4" variant="warning" title="Latest change unavailable" action={
-            <Button size="sm" variant="secondary" pending={detailQuery.isFetching || approvalsQuery.isFetching} pendingLabel="Refreshing…" onClick={() => void refreshChange()}>Refresh</Button>
-          }>
-            Showing the last loaded data. Refresh the change before recording a decision.
-          </Alert>
-        )}
-        <div className="mt-4">
-          {approvalsQuery.isLoading ? <div className="space-y-2"><Skeleton className="h-14" /><Skeleton className="h-14" /></div> : approvalsQuery.isError && !approvals.length ? <ErrorState className="min-h-40" title="Approvals could not be loaded" description={errorMessage(approvalsQuery.error)} onRetry={() => approvalsQuery.refetch()} retrying={approvalsQuery.isFetching} /> : approvals.length ? <div className="space-y-3"><div className="divide-y divide-linen-300 rounded-xl border border-linen-400">
-            {approvals.map((approval) => (
-              <ApprovalRow
-                key={approval.id}
-                approval={approval}
-                canDecide={!refreshFailed && canDecideChangeApproval(currentUser, current, approval)}
-                pending={decideMutation.isPending}
-                onDecision={(value) => {
-                  decideMutation.reset();
-                  setDecision({ approval, value });
-                }}
+        <section className="border-t border-linen-400 pt-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h3 ref={approvalsHeading} tabIndex={-1} className="text-sm font-semibold text-ink-800">Approvals</h3>
+              <p className="mt-1 text-xs text-ink-600" aria-live="polite">
+                {approvalsQuery.isLoading ? "Loading approvals…" : approvals.length
+                  ? `${approvals.length} ${approvals.length === 1 ? "approval" : "approvals"} loaded${approvalsQuery.hasNextPage ? ", more available" : ""}.`
+                  : "Reviewers and their decisions appear here."}
+              </p>
+            </div>
+            {canAssign && (
+              <div className="flex gap-2">
+                <label className="min-w-0 flex-1 sm:w-56">
+                  <span className="sr-only">Select approver</span>
+                  <select
+                    className="input-base min-h-11"
+                    value={selectedApprover?.id ?? ""}
+                    onChange={(event) => {
+                      addMutation.reset();
+                      setApproverId(event.target.value);
+                    }}
+                    disabled={assignmentDisabled}
+                  >
+                    <option value="">{approverPrompt}</option>
+                    {candidates.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+                  </select>
+                </label>
+                <Button
+                  size="sm"
+                  aria-label="Add approver"
+                  leadingIcon={<UserPlus aria-hidden="true" className="h-4 w-4" />}
+                  pending={addMutation.isPending}
+                  pendingLabel="Adding…"
+                  disabled={!selectedApprover || assignmentDisabled}
+                  onClick={() => { if (selectedApprover && !assignmentDisabled) addMutation.mutate(selectedApprover.id); }}
+                >
+                  Add
+                </Button>
+              </div>
+            )}
+          </div>
+          {canAssign && usersUnavailable && (
+            <Alert className="mt-4" variant="warning" title="Approver directory unavailable">
+              Existing decisions remain visible, but new approvers cannot be added.
+            </Alert>
+          )}
+          {canAssign && addMutation.error && (
+            <Alert className="mt-4" variant="danger" title="Approver was not added">{errorMessage(addMutation.error)}</Alert>
+          )}
+          {refreshFailed && (
+            <Alert className="mt-4" variant="warning" title="Latest change unavailable" action={
+              <Button size="sm" variant="secondary" pending={detailQuery.isFetching || approvalsQuery.isFetching} pendingLabel="Refreshing…" onClick={() => void refreshChange()}>Refresh</Button>
+            }>
+              Showing the last loaded data. Refresh the change before editing approvals.
+            </Alert>
+          )}
+          <div className="mt-4">
+            {approvalsQuery.isLoading ? (
+              <div className="space-y-2"><Skeleton className="h-14" /><Skeleton className="h-14" /></div>
+            ) : approvalsQuery.isError && !approvals.length ? (
+              <ErrorState className="min-h-40" title="Approvals could not be loaded" description={errorMessage(approvalsQuery.error)} onRetry={() => approvalsQuery.refetch()} retrying={approvalsQuery.isFetching} />
+            ) : approvals.length ? (
+              <div className="space-y-3">
+                <div className="divide-y divide-linen-300 rounded-xl border border-linen-400">
+                  {approvals.map((approval) => (
+                    <ApprovalRow
+                      key={approval.id}
+                      approval={approval}
+                      canDecide={!refreshFailed && canDecideChangeApproval(currentUser, current, approval)}
+                      pending={decideMutation.isPending || addMutation.isPending}
+                      onDecision={(value) => {
+                        decideMutation.reset();
+                        setDecision({ approval, value });
+                      }}
+                    />
+                  ))}
+                </div>
+                {approvalsQuery.isFetchNextPageError && (
+                  <Alert variant="danger" title="More approvals could not be loaded" action={
+                    <Button size="sm" variant="secondary" onClick={() => void approvalsQuery.fetchNextPage()}>Retry</Button>
+                  }>
+                    The approvals already shown remain available.
+                  </Alert>
+                )}
+                {approvalsQuery.hasNextPage && !approvalsQuery.isFetchNextPageError && (
+                  <div className="text-center">
+                    <Button size="sm" variant="secondary" pending={approvalsQuery.isFetchingNextPage} pendingLabel="Loading more…" onClick={() => void approvalsQuery.fetchNextPage()}>Load more approvals</Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <EmptyState
+                className="min-h-40"
+                icon={<ShieldCheck className="h-5 w-5" />}
+                title="No approvers assigned"
+                description={canAssign && !assignmentDisabled ? "Add the first reviewer to begin the approval trail." : "No reviewers have been assigned to this change."}
               />
-            ))}
-          </div>{approvalsQuery.isFetchNextPageError && <Alert variant="danger" title="More approvals could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void approvalsQuery.fetchNextPage()}>Retry</Button>}>The approvals already shown remain available.</Alert>}{approvalsQuery.hasNextPage && !approvalsQuery.isFetchNextPageError && <div className="text-center"><Button size="sm" variant="secondary" pending={approvalsQuery.isFetchingNextPage} pendingLabel="Loading more…" onClick={() => void approvalsQuery.fetchNextPage()}>Load more approvals</Button></div>}</div> : <EmptyState className="min-h-40" icon={<ShieldCheck className="h-5 w-5" />} title="No approvers assigned" description={canManage ? "Add the first reviewer to begin the approval trail." : "No reviewers have been assigned to this change."} />}</div>
-      </section><div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-400">{current.created_at && <span>Created {formatTimeAgo(current.created_at)}</span>}{current.updated_at && <span>Updated {formatTimeAgo(current.updated_at)}</span>}{current.completed_at && <span>Completed {formatTimeAgo(current.completed_at)}</span>}</div>
+            )}
+          </div>
+        </section>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-500">
+          {current.created_at && <span>Created {formatTimeAgo(current.created_at)}</span>}
+          {current.updated_at && <span>Updated {formatTimeAgo(current.updated_at)}</span>}
+          {current.completed_at && <span>Completed {formatTimeAgo(current.completed_at)}</span>}
+        </div>
       </div>
     </Dialog>
     {decision && (decisionAllowed || decideMutation.isPending) && (
@@ -498,24 +590,6 @@ function ChangeDetailDialog({ change, currentUser, canManage, users, usersUnavai
   </>;
 }
 
-function ApprovalRow({ approval, canDecide, pending, onDecision }: { approval: ChangeApproval; canDecide: boolean; pending: boolean; onDecision: (value: ChangeDecision) => void }) {
-  const decided = !isPendingApproval(approval);
-  return <div className="flex min-w-0 items-start justify-between gap-3 p-3">
-    <div className="min-w-0 flex-1">
-      <ListText text={approvalDisplayName(approval)} lines={2} className="text-sm font-medium text-ink-700" />
-      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-        {decided ? <span className={cn("inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize", approval.decision === "approved" ? "border-moss-500/30 bg-moss-500/10 text-moss-700" : "border-rust-400/30 bg-rust-400/10 text-rust-600")}>{approval.decision && approval.decision !== "pending" ? approval.decision : "Recorded"}</span> : <span className="shrink-0 text-xs text-ink-400">Pending decision</span>}
-        {approval.comment && <ListText text={approval.comment} lines={2} className="min-w-0 text-xs text-ink-500" />}
-      </div>
-    </div>
-    {!decided && canDecide && (
-      <div className="flex shrink-0 gap-1">
-        <IconButton aria-haspopup="dialog" size="sm" aria-label={`Approve for ${approvalDisplayName(approval)}`} icon={<ThumbsUp className="h-4 w-4" />} disabled={pending} onClick={() => onDecision("approved")} className="text-moss-700" />
-        <IconButton aria-haspopup="dialog" size="sm" aria-label={`Reject for ${approvalDisplayName(approval)}`} icon={<ThumbsDown className="h-4 w-4" />} disabled={pending} onClick={() => onDecision("rejected")} className="text-rust-600" />
-      </div>
-    )}
-  </div>;
-}
 function Field({ label, required = false, children }: { label: string; required?: boolean; children: ReactNode }) { return <label className="block space-y-1.5"><span className="text-xs font-semibold text-ink-600">{label}{required && <span className="text-rust-600"> *</span>}</span>{children}</label>; }
 function Detail({ label, value }: { label: string; value: string }) { return <div><dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">{label}</dt><dd className="mt-1 text-sm text-ink-700">{value}</dd></div>; }
 function Narrative({ label, value }: { label: string; value: string | null }) { if (!value) return null; return <section><h3 className="text-xs font-semibold uppercase tracking-wider text-ink-400">{label}</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-ink-700">{value}</p></section>; }
