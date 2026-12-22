@@ -434,7 +434,9 @@ test("survey ticket search encodes complete server-side terminal paging", async 
   const { api } = loadApi();
   const originalFetch = global.fetch;
   const calls = [];
-  global.fetch = async (url) => {
+  const controller = new AbortController();
+  global.fetch = async (url, options) => {
+    assert.equal(options.signal, controller.signal);
     calls.push(String(url));
     return new Response(JSON.stringify([]), {
       status: 200,
@@ -451,6 +453,7 @@ test("survey ticket search encodes complete server-side terminal paging", async 
       search: "VPN & archived",
       limit: 50,
       offset: 100,
+      signal: controller.signal,
     });
 
     assert.deepEqual(calls, [

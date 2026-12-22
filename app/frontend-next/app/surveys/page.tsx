@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useDebounce } from "use-debounce";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, MessageSquareHeart, Send, Star } from "lucide-react";
 import { Alert, Badge, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
+import { SearchField } from "@/components/ui/SearchField";
 import { api } from "@/lib/api";
+import { surveySelection, surveyTicketSearch } from "@/lib/survey-selection";
 import { canManageOperationalRecords } from "@/lib/auth";
 import { formatLocalDateTime } from "@/lib/date-time";
-import type { SurveyOut, SurveyTemplate, Ticket } from "@/lib/types";
+import type { SurveyOut, SurveyTemplate } from "@/lib/types";
 import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLayout";
 
 function formatDate(value: string | null) {
@@ -18,8 +21,6 @@ export default function SurveysPage() {
   const queryClient = useQueryClient();
   const [formOpen, setFormOpen] = useState(false);
   const [notice, setNotice] = useState(false);
-  const [ticketSearch, setTicketSearch] = useState("");
-  const [debouncedTicketSearch, setDebouncedTicketSearch] = useState("");
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const canManage = !authQuery.isError && canManageOperationalRecords(authQuery.data);
   const statsQuery = useQuery({ queryKey: ["surveyStats"], queryFn: api.getSurveyStats, enabled: canManage });
@@ -32,21 +33,6 @@ export default function SurveysPage() {
   });
   const templatesQuery = useQuery({ queryKey: ["surveyTemplates"], queryFn: api.getSurveyTemplates, enabled: canManage });
   const emailStatusQuery = useQuery({ queryKey: ["email-status"], queryFn: api.getEmailStatus, enabled: canManage, retry: false });
-  useEffect(() => {
-    const timer = window.setTimeout(
-      () => setDebouncedTicketSearch(ticketSearch.trim()),
-      300,
-    );
-    return () => window.clearTimeout(timer);
-  }, [ticketSearch]);
-  const ticketsQuery = useQuery({
-    queryKey: ["survey-ticket-options", debouncedTicketSearch],
-    queryFn: () => api.getSurveyEligibleTickets({
-      search: debouncedTicketSearch || undefined,
-      limit: 50,
-    }),
-    enabled: canManage && formOpen,
-  });
   const sendMutation = useMutation({
     mutationFn: ({ ticketId, templateId }: { ticketId: string; templateId: number }) => api.sendSurvey(ticketId, templateId),
     onSuccess: () => {
@@ -97,7 +83,20 @@ export default function SurveysPage() {
       </section>
 
       {stats?.avg_rating != null && distributionTotal > 0 && <section className="grid min-w-0 gap-6 rounded-2xl border border-linen-400 bg-linen-50 p-5 shadow-sm sm:grid-cols-[11rem_minmax(0,1fr)] sm:p-6" aria-labelledby="rating-distribution-title"><div className="flex flex-col justify-center rounded-xl bg-ink-700 p-5 text-white"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-white/60">CSAT score</p><p className="mt-3 break-words text-5xl font-semibold tracking-[-0.06em] tabular-nums [overflow-wrap:anywhere]">{stats.avg_rating.toFixed(1)}</p><div className="mt-3 flex gap-1" aria-label={`${stats.avg_rating.toFixed(1)} out of 5 stars`}>{[1,2,3,4,5].map((value) => <Star key={value} className={`h-4 w-4 ${value <= Math.round(stats.avg_rating!) ? "fill-amber-400 text-amber-400" : "text-white/30"}`} aria-hidden="true" />)}</div><p className="mt-3 text-xs text-white/60">{distributionTotal} rated responses</p></div><div className="min-w-0"><div className="flex items-center gap-2"><BarChart3 className="h-4 w-4 text-ink-400" aria-hidden="true" /><h2 id="rating-distribution-title" className="text-sm font-semibold text-ink-700">Rating distribution</h2></div><div className="mt-5 space-y-3">{[5,4,3,2,1].map((rating) => { const count = distribution[String(rating)] ?? 0; const percentage = distributionTotal ? Math.round((count / distributionTotal) * 100) : 0; return <div key={rating} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 text-xs"><span className="font-medium text-ink-600">{rating} star</span><div className="h-2.5 overflow-hidden rounded-full bg-linen-300" role="progressbar" aria-label={`${rating} star responses`} aria-valuenow={percentage} aria-valuemin={0} aria-valuemax={100}><div className="h-full rounded-full bg-amber-400" style={{ width: `${percentage}%` }} /></div><span className="text-right tabular-nums text-ink-500">{count.toLocaleString()} · {percentage}%</span></div>; })}</div></div></section>}
-      <SendSurveyDialog key={formOpen ? "open" : "closed"} open={formOpen} tickets={ticketsQuery.data?.tickets ?? []} ticketSearch={ticketSearch} ticketHasMore={ticketsQuery.data?.hasMore ?? false} onTicketSearchChange={setTicketSearch} templates={templatesQuery.data ?? []} emailConfigured={emailStatusQuery.data?.configured === true} dependenciesLoading={ticketsQuery.isLoading || templatesQuery.isLoading || emailStatusQuery.isLoading} dependenciesError={ticketsQuery.isError || templatesQuery.isError || emailStatusQuery.isError} dependenciesRetrying={ticketsQuery.isFetching || templatesQuery.isFetching || emailStatusQuery.isFetching} onRetryDependencies={() => { void ticketsQuery.refetch(); void templatesQuery.refetch(); void emailStatusQuery.refetch(); }} onOpenChange={(open) => { if (!open) { sendMutation.reset(); setTicketSearch(""); } setFormOpen(open); }} onSubmit={(ticketId, templateId) => sendMutation.mutate({ ticketId, templateId })} pending={sendMutation.isPending} error={sendMutation.error} />
+      <SendSurveyDialog
+        key={formOpen ? "open" : "closed"}
+        open={formOpen}
+        templates={templatesQuery.data ?? []}
+        emailConfigured={emailStatusQuery.data?.configured === true}
+        dependenciesLoading={templatesQuery.isLoading || emailStatusQuery.isLoading}
+        dependenciesError={templatesQuery.isError || emailStatusQuery.isError}
+        dependenciesRetrying={templatesQuery.isFetching || emailStatusQuery.isFetching}
+        onRetryDependencies={() => { void templatesQuery.refetch(); void emailStatusQuery.refetch(); }}
+        onOpenChange={(open) => { if (!open) sendMutation.reset(); setFormOpen(open); }}
+        onSubmit={sendMutation.mutate}
+        pending={sendMutation.isPending}
+        error={sendMutation.error}
+      />
     </PageFrame>
   );
 }
@@ -113,11 +112,121 @@ function surveyDeliveryStatus(survey: SurveyOut): { label: string; variant: "neu
   return { label: "Awaiting response", variant: "warning" };
 }
 
-function SendSurveyDialog({ open, tickets, ticketSearch, ticketHasMore, onTicketSearchChange, templates, emailConfigured, dependenciesLoading, dependenciesError, dependenciesRetrying, onRetryDependencies, onOpenChange, onSubmit, pending, error }: { open: boolean; tickets: Ticket[]; ticketSearch: string; ticketHasMore: boolean; onTicketSearchChange: (value: string) => void; templates: SurveyTemplate[]; emailConfigured: boolean; dependenciesLoading: boolean; dependenciesError: boolean; dependenciesRetrying: boolean; onRetryDependencies: () => void; onOpenChange: (open: boolean) => void; onSubmit: (ticketId: string, templateId: number) => void; pending: boolean; error: unknown }) {
+interface SendSurveyDialogProps {
+  open: boolean;
+  templates: SurveyTemplate[];
+  emailConfigured: boolean;
+  dependenciesLoading: boolean;
+  dependenciesError: boolean;
+  dependenciesRetrying: boolean;
+  onRetryDependencies: () => void;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (selection: { ticketId: string; templateId: number }) => void;
+  pending: boolean;
+  error: unknown;
+}
+
+function SendSurveyDialog({
+  open, templates, emailConfigured, dependenciesLoading, dependenciesError,
+  dependenciesRetrying, onRetryDependencies, onOpenChange, onSubmit, pending, error,
+}: SendSurveyDialogProps) {
   const [ticketId, setTicketId] = useState("");
   const [templateId, setTemplateId] = useState("");
-  const activeTemplates = templates.filter((template) => template.is_active);
-  const selectedTemplate = activeTemplates.find((template) => String(template.id) === templateId);
+  const [ticketSearch, setTicketSearch] = useState("");
+  const [debouncedTicketSearch] = useDebounce(ticketSearch.trim(), 300);
+  const search = surveyTicketSearch(ticketSearch, debouncedTicketSearch);
+  const ticketsQuery = useQuery({
+    queryKey: ["survey-ticket-options", debouncedTicketSearch],
+    queryFn: ({ signal }) => api.getSurveyEligibleTickets({
+      search: debouncedTicketSearch || undefined,
+      limit: 50,
+      signal,
+    }),
+    enabled: open && search.ready,
+  });
+  const ticketError = search.ready && ticketsQuery.isError;
+  const loading = !search.error && (!search.ready || ticketsQuery.isLoading);
+  const page = search.ready && ticketsQuery.isSuccess ? ticketsQuery.data : undefined;
+  const tickets = page?.tickets ?? [];
+  const ticketHasMore = page?.hasMore;
+  const { ticket, template, activeTemplates, delivery } = surveySelection({
+    tickets, templates, ticketId, templateId,
+    ready: emailConfigured && !dependenciesError && !dependenciesLoading && !dependenciesRetrying && !ticketsQuery.isFetching && !pending,
+  });
+  const ticketPrompt = search.error ? "Check your search"
+    : loading ? "Searching tickets…"
+    : ticketError ? "Tickets unavailable"
+    : tickets.length ? "Select a ticket"
+    : "No resolved tickets found";
   const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
-  return <Dialog open={open} onOpenChange={onOpenChange} title="Send survey" description="Choose the completed service interaction and the feedback prompt recipients will receive." dismissible={!pending} closeOnBackdrop={!pending} footer={<><Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>Cancel</Button><Button leadingIcon={<Send className="h-4 w-4" />} onClick={() => onSubmit(ticketId, Number(templateId))} pending={pending} pendingLabel="Sending…" disabled={!ticketId || !templateId || !emailConfigured || activeTemplates.length === 0 || dependenciesLoading || dependenciesError}>Send survey</Button></>}><div className="space-y-4">{errorMessage && <Alert variant="danger" title="Survey could not be sent">{errorMessage}</Alert>}{dependenciesError && <Alert variant="danger" title="Survey options are unavailable" action={<Button size="sm" variant="ghost" onClick={onRetryDependencies} pending={dependenciesRetrying} pendingLabel="Retrying…">Retry</Button>}>Tickets, templates, and email readiness must all be verified before sending.</Alert>}{!dependenciesLoading && !dependenciesError && activeTemplates.length === 0 && <Alert variant="warning" title="No active survey template">Restore or activate a feedback prompt before sending.</Alert>}{!dependenciesLoading && !dependenciesError && !emailConfigured && <Alert variant="warning" title="Email delivery is not configured">Configure SendGrid before sending a survey.</Alert>}<label className="block"><span className="text-sm font-medium text-ink-700">Find a resolved ticket</span><input className="input-base mt-2 w-full" type="search" maxLength={200} value={ticketSearch} onChange={(event) => { setTicketId(""); onTicketSearchChange(event.target.value); }} placeholder="Search subject, ticket ID, or requester" disabled={dependenciesError} /></label><label className="block"><span className="text-sm font-medium text-ink-700">Ticket <span className="text-semantic-danger">*</span></span><select className="input-base mt-2 w-full" value={ticketId} onChange={(event) => setTicketId(event.target.value)} disabled={dependenciesLoading || dependenciesError || tickets.length === 0}><option value="">{dependenciesLoading ? "Loading tickets…" : tickets.length === 0 ? "No resolved tickets found" : "Select a ticket"}</option>{tickets.map((ticket) => <option key={ticket.id} value={ticket.id}>{ticket.subject} · {ticket.id}</option>)}</select>{ticketHasMore && <span className="mt-1 block text-xs text-ink-400">Showing the first 50 matches. Refine the server search to find older tickets.</span>}</label><label className="block"><span className="text-sm font-medium text-ink-700">Template <span className="text-semantic-danger">*</span></span><select className="input-base mt-2 w-full" value={templateId} onChange={(event) => setTemplateId(event.target.value)} disabled={dependenciesLoading || dependenciesError || activeTemplates.length === 0}><option value="">{!dependenciesLoading && activeTemplates.length === 0 ? "No active templates available" : "Select a template"}</option>{activeTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>{selectedTemplate && <div className="rounded-xl border border-linen-400 bg-linen-100 p-4"><p className="text-xs font-semibold uppercase tracking-[0.1em] text-ink-400">Recipient prompt</p><p className="mt-2 text-sm leading-6 text-ink-700">{selectedTemplate.question}</p></div>}</div></Dialog>;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Send survey"
+      dismissible={!pending}
+      closeOnBackdrop={!pending}
+      footer={<>
+        <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>Cancel</Button>
+        <Button leadingIcon={<Send className="h-4 w-4" />} onClick={() => { if (delivery) onSubmit(delivery); }} pending={pending} pendingLabel="Sending…" disabled={!delivery}>
+          Send survey
+        </Button>
+      </>}
+    >
+      <fieldset disabled={pending} className="min-w-0 space-y-2.5 sm:space-y-4">
+        {errorMessage && <Alert variant="danger" title="Survey could not be sent">{errorMessage}</Alert>}
+        {dependenciesError && (
+          <Alert variant="danger" title="Survey options are unavailable" action={<Button size="sm" variant="ghost" onClick={onRetryDependencies} pending={dependenciesRetrying} pendingLabel="Retrying…">Retry</Button>}>
+            Templates and email readiness must be verified before sending.
+          </Alert>
+        )}
+        {!dependenciesLoading && !dependenciesError && activeTemplates.length === 0 && <Alert variant="warning" title="No active survey template">Restore or activate a feedback prompt before sending.</Alert>}
+        {!dependenciesLoading && !dependenciesError && !emailConfigured && <Alert variant="warning" title="Email delivery is not configured">Configure SendGrid before sending a survey.</Alert>}
+        <SearchField
+          label="Find a resolved ticket"
+          showLabel
+          clearLabel="Clear ticket search"
+          placeholder="Search subject, ticket ID, or requester"
+          value={ticketSearch}
+          error={search.error}
+          onChange={(value) => { setTicketId(""); setTicketSearch(value); }}
+        />
+        {ticketError && (
+          <Alert variant="danger" title="Tickets unavailable" action={<Button size="sm" variant="ghost" onClick={() => void ticketsQuery.refetch()} pending={ticketsQuery.isFetching} pendingLabel="Retrying…">Retry tickets</Button>}>
+            Try another search or retry this one.
+          </Alert>
+        )}
+        <div>
+          <label className="block">
+            <span className="text-sm font-medium text-ink-700">Ticket <span className="text-semantic-danger" aria-hidden="true">*</span></span>
+            <select className="input-base mt-2 w-full" required value={ticket?.id ?? ""} onChange={(event) => setTicketId(event.target.value)} disabled={!tickets.length}>
+              <option value="">{ticketPrompt}</option>
+              {tickets.map(item => <option key={item.id} value={item.id}>{item.subject} · {item.id}</option>)}
+            </select>
+          </label>
+          <p role="status" className="mt-1 text-xs text-ink-500 empty:mt-0 [overflow-wrap:anywhere]">
+            {ticket ? ""
+              : ticketHasMore ? "Showing the first 50 matches. Refine your search to find older tickets."
+              : page ? `${tickets.length} resolved ${tickets.length === 1 ? "ticket" : "tickets"} found`
+              : loading ? ticketPrompt : ""}
+          </p>
+        </div>
+        <label className="block">
+          <span className="text-sm font-medium text-ink-700">Template <span className="text-semantic-danger" aria-hidden="true">*</span></span>
+          <select className="input-base mt-2 w-full" required value={template?.id ?? ""} onChange={(event) => setTemplateId(event.target.value)} disabled={dependenciesLoading || dependenciesError || !activeTemplates.length}>
+            <option value="">{dependenciesLoading ? "Loading templates…" : !activeTemplates.length ? "No templates available" : "Select a template"}</option>
+            {activeTemplates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        {(ticket || template) && (
+          <div className="space-y-1 rounded-xl border border-linen-400 bg-linen-100 px-3 py-2 text-sm leading-5 text-ink-700 [overflow-wrap:anywhere] sm:p-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.1em] text-ink-500">Survey preview</p>
+            {ticket && <p className="font-medium">{ticket.id} · {ticket.subject}</p>}
+            {template && <p>{template.question}</p>}
+          </div>
+        )}
+      </fieldset>
+    </Dialog>
+  );
 }

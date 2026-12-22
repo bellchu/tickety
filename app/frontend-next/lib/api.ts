@@ -1151,11 +1151,12 @@ export const api = {
       hasMore: response.headers.get("x-has-more") === "true",
     };
   },
-  getSurveyEligibleTickets: async ({ search, limit = 50, offset = 0 }: { search?: string; limit?: number; offset?: number } = {}) => {
+  getSurveyEligibleTickets: async ({ search, limit = 50, offset = 0, signal }: { search?: string; limit?: number; offset?: number; signal?: AbortSignal } = {}) => {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (search?.trim()) params.set("search", search.trim());
     const { data, response } = await fetchAPIResponse<import("./types").Ticket[]>(
       `/surveys/eligible-tickets?${params.toString()}`,
+      { signal },
     );
     return {
       tickets: data,
