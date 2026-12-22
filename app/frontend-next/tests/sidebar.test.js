@@ -3,14 +3,14 @@ const test = require("node:test");
 const { loadComponentTs, loadPureTs } = require("./helpers/load-pure-ts");
 const { descendants } = require("./helpers/react-tree");
 
-function renderNavigation(desktop, pathname = "/profile") {
+function renderNavigation(desktop, pathname = "/profile", role = "admin") {
   const { Sidebar } = loadComponentTs("layout/Sidebar.tsx", {
     react: { useSyncExternalStore: () => desktop },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "next/link": "a",
     "next/navigation": { usePathname: () => pathname },
     "@tanstack/react-query": {
-      useQuery: () => ({ data: { auth_kind: "session", is_active: true, role: "admin", app_mode: "production" } }),
+      useQuery: () => ({ data: { auth_kind: "session", is_active: true, role, app_mode: "production" } }),
     },
     "@/lib/api": { api: {} },
     "@/lib/auth": loadPureTs("auth.ts"),
@@ -29,6 +29,55 @@ function renderNavigation(desktop, pathname = "/profile") {
   const tree = content.type(content.props);
   return { container, tree, dialog, dismissals: () => dismissals };
 }
+
+test("the most specific visible destination alone marks the current page", () => {
+  const { navigationSections } = loadPureTs("navigation.ts");
+  const destinations = navigationSections.flatMap(section => section.items.map(item => item.href));
+  const cases = [
+    ...destinations.map(href => [href, href]),
+    ["/tickets/123", "/tickets"],
+    ["/intelligence/demand-patterns", "/intelligence"],
+    ["/settings", "/settings"],
+    ["/settings/security", "/settings"],
+    ["/settings/status", "/settings/status"],
+    ["/settings/status/ai", "/settings/status"],
+    ["/settings/status/sync", "/settings/status"],
+    ["/settings/ai-status", "/settings/status"],
+    ["/settings/sync", "/settings/status"],
+    ["/settings/statuses", "/settings"],
+    ["/settings-old", null],
+    ["/profile", "/profile"],
+    ["/profile/notifications", "/profile"],
+    ["/profiles", null],
+    ["/agents", null, "agent"],
+    ["/settings", "/settings", "supervisor"],
+    ["/settings/status", null, "supervisor"],
+  ];
+  for (const desktop of [false, true]) {
+    for (const [path, expected, role] of cases) {
+      const { tree } = renderNavigation(desktop, path, role);
+      const current = descendants(tree, "a").filter(link => link.props["aria-current"] === "page");
+      assert.deepEqual(current.map(link => link.props.href), expected ? [expected] : [], path);
+    }
+  }
+});
+
+test("only the active desktop link and an opening drawer reveal the current page", () => {
+  const scrolls = [];
+  const link = { scrollIntoView: options => scrolls.push(options) };
+  const desktop = renderNavigation(true, "/intelligence/team-capacity");
+  const links = descendants(desktop.tree, "a").filter(item => item.props.ref);
+  assert.deepEqual(links.map(item => item.props.href), ["/intelligence"]);
+  links[0].props.ref(link);
+  links[0].props.ref(null);
+  assert.deepEqual(scrolls, [{ block: "nearest" }]);
+  const mobile = renderNavigation(false, "/settings/sync");
+  const currentTarget = { open: false, querySelector: selector => selector === '[aria-current="page"]' ? link : null };
+  mobile.container.props.onToggle({ currentTarget });
+  currentTarget.open = true;
+  mobile.container.props.onToggle({ currentTarget });
+  assert.deepEqual(scrolls, [{ block: "nearest" }, { block: "nearest" }]);
+});
 
 test("mobile navigation starts closed and only backdrop clicks dismiss the container", () => {
   const { container, dialog, dismissals } = renderNavigation(false);

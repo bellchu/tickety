@@ -31,10 +31,6 @@ export interface NavigationSection {
   items: readonly NavigationItem[];
 }
 
-/**
- * Keep the workspace information architecture stable and directly scannable.
- * Sections organize the list without disclosure controls or hidden routes.
- */
 export const navigationSections: readonly NavigationSection[] = [
   {
     label: "Work",
@@ -96,13 +92,14 @@ export function isNavigationItemActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function getCurrentNavigationItem(pathname: string) {
-  const items = [
-    ...navigationSections.flatMap((section) => section.items),
-    ...utilityNavigationItems,
-  ];
+const navigationBySpecificity = [
+  ...navigationSections.flatMap((section) => section.items),
+  ...utilityNavigationItems,
+].sort((left, right) => right.href.length - left.href.length);
 
-  return items
-    .filter((item) => isNavigationItemActive(pathname, item.href))
-    .sort((left, right) => right.href.length - left.href.length)[0];
+const statusAliases = new Set(["/settings/ai-status", "/settings/sync"]);
+
+export function getCurrentNavigationItem(pathname: string) {
+  const path = statusAliases.has(pathname) ? "/settings/status" : pathname;
+  return navigationBySpecificity.find((item) => isNavigationItemActive(path, item.href));
 }

@@ -11,7 +11,7 @@ import { LoginLink } from "@/components/layout/LoginLink";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { ProductIcon } from "@/components/icons/ProductIcon";
 import {
-  isNavigationItemActive,
+  getCurrentNavigationItem,
   navigationSections,
   type NavigationIconKey,
   type NavigationVisibility,
@@ -72,6 +72,10 @@ function initials(name?: string) {
     .toUpperCase();
 }
 
+function revealCurrentLink(link: HTMLAnchorElement | null) {
+  link?.scrollIntoView({ block: "nearest" });
+}
+
 const desktopQuery = "(min-width: 64rem)";
 
 function subscribeToDesktop(onChange: () => void) {
@@ -107,6 +111,9 @@ export function Sidebar({ ref }: { ref: RefObject<HTMLDialogElement | null> }) {
       id="app-navigation"
       aria-label="Application navigation"
       className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-72 max-w-[calc(100%-2.75rem)] border-0 bg-transparent p-0 shadow-2xl backdrop:bg-[#010D1B]/70 backdrop:backdrop-blur-sm"
+      onToggle={({ currentTarget }) => {
+        if (currentTarget.open) revealCurrentLink(currentTarget.querySelector('[aria-current="page"]'));
+      }}
       onClick={(event) => {
         if (event.target === event.currentTarget) event.currentTarget.close();
       }}
@@ -117,14 +124,13 @@ export function Sidebar({ ref }: { ref: RefObject<HTMLDialogElement | null> }) {
 }
 
 function SidebarContent({ onClose }: { onClose?: () => void }) {
-  const pathname = usePathname();
+  const currentHref = getCurrentNavigationItem(usePathname())?.href;
   const { data: me } = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const canAccessAdmin = canAccessAdministration(me);
   const canAccessIntelligence = canAccessProtectedIntelligence(me);
   const canAccessOperations = canManageOperationalRecords(me);
   const isDemoWorkspace = isDemoContext(me);
   const isDemoFallback = me?.auth_kind === "demo_fallback";
-  const showLogin = isDemoFallback;
   const showLogout = me?.auth_kind === "session";
   const canSeeItem = (visibility: NavigationVisibility) => (
     visibility === "all"
@@ -132,6 +138,25 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
     || (visibility === "operations" && canAccessOperations)
     || (visibility === "intelligence" && canAccessIntelligence)
   );
+
+  function linkProps(href: string, kind: "workspace" | "admin" | "profile") {
+    const active = currentHref === href;
+    return {
+      href,
+      onClick: onClose,
+      ref: active && !onClose ? revealCurrentLink : undefined,
+      "aria-current": active ? "page" as const : undefined,
+      className: cn(
+        "group relative flex scroll-my-3 items-center gap-3 rounded-lg px-3 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-300",
+        kind === "workspace" && "min-h-11 py-1.5 lg:min-h-9",
+        kind === "admin" && "min-h-11 py-2 lg:min-h-10",
+        kind === "profile" && "min-h-14 py-2",
+        active
+          ? "bg-sky-400/15 font-semibold text-white ring-1 ring-inset ring-sky-300/15 before:absolute before:left-0 before:h-5 before:w-[3px] before:rounded-full before:bg-sky-300"
+          : "text-slate-300 hover:bg-white/[0.055] hover:text-white",
+      ),
+    };
+  }
 
   return (
     <div className="flex h-full flex-col border-r border-white/10 bg-[#010D1B] text-white">
@@ -157,7 +182,7 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
             const visibleItems = group.items.filter((item) => canSeeItem(item.visibility));
             if (!visibleItems.length) return null;
             const groupId = `nav-${group.label.toLowerCase().replaceAll(" ", "-")}`;
-            const groupActive = visibleItems.some((item) => isNavigationItemActive(pathname, item.href));
+            const groupActive = visibleItems.some((item) => currentHref === item.href);
             return (
               <div key={group.label} role="group" aria-labelledby={groupId}>
                 <div
@@ -172,21 +197,9 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
                 <div className="space-y-1">
                   {visibleItems.map((item) => {
                     const Icon = navigationIcons[item.icon];
-                    const active = isNavigationItemActive(pathname, item.href);
                     return (
-                      <Link
-                        key={item.label}
-                        href={item.href}
-                        aria-current={active ? "page" : undefined}
-                        onClick={onClose}
-                        className={cn(
-                          "group flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5 text-[13px] transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2563EB] lg:min-h-9",
-                          active
-                            ? "bg-sky-400/15 font-semibold text-white ring-1 ring-inset ring-sky-300/15"
-                            : "font-normal text-slate-300 hover:bg-white/[0.055] hover:text-white"
-                        )}
-                      >
-                        <ProductIcon icon={Icon} active={active} />
+                      <Link key={item.href} {...linkProps(item.href, "workspace")}>
+                        <ProductIcon icon={Icon} active={currentHref === item.href} />
                         {item.label}
                       </Link>
                     );
@@ -198,7 +211,7 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
         </nav>
 
         <div className="relative z-10 space-y-1 border-t border-white/10 bg-[#021123] p-3">
-          {showLogin && (
+          {isDemoFallback && (
             <LoginLink
               onNavigate={onClose}
               className="mb-1 w-full border-white/15 bg-white/[0.06] text-white hover:border-white/25 hover:bg-white/10 focus-visible:ring-[#2563EB] focus-visible:ring-offset-[#010D1B]"
@@ -210,33 +223,13 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
               <div id="nav-admin" className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">Admin</div>
               <div className="space-y-1">
                 {canAccessAdmin && (
-                  <Link
-                    href="/settings/status"
-                    onClick={onClose}
-                    aria-current={pathname.startsWith("/settings/status") ? "page" : undefined}
-                    className={cn(
-                      "group flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2563EB]",
-                      pathname.startsWith("/settings/status")
-                        ? "bg-sky-400/15 font-semibold text-white ring-1 ring-inset ring-sky-300/15"
-                        : "font-normal text-slate-300 hover:bg-white/[0.055] hover:text-white"
-                    )}
-                  >
-                    <ProductIcon icon={Activity} active={pathname.startsWith("/settings/status")} />
+                  <Link {...linkProps("/settings/status", "admin")}>
+                    <ProductIcon icon={Activity} active={currentHref === "/settings/status"} />
                     Status
                   </Link>
                 )}
-                <Link
-                  href="/settings"
-                  onClick={onClose}
-                  aria-current={pathname === "/settings" ? "page" : undefined}
-                  className={cn(
-                    "group flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2563EB]",
-                    pathname === "/settings"
-                      ? "bg-sky-400/15 font-semibold text-white ring-1 ring-inset ring-sky-300/15"
-                      : "font-normal text-slate-300 hover:bg-white/[0.055] hover:text-white"
-                  )}
-                >
-                  <ProductIcon icon={SettingsIcon} active={pathname === "/settings"} />
+                <Link {...linkProps("/settings", "admin")}>
+                  <ProductIcon icon={SettingsIcon} active={currentHref === "/settings"} />
                   {canAccessIntelligence && !canAccessAdmin ? "AI settings" : "Settings"}{!canAccessAdmin && !canAccessIntelligence && <span className="sr-only"> (sign in as a demo administrator to manage settings)</span>}
                 </Link>
               </div>
@@ -247,17 +240,7 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
             <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
               Account
             </div>
-            <Link
-              href="/profile"
-              onClick={onClose}
-              aria-current={pathname.startsWith("/profile") ? "page" : undefined}
-              className={cn(
-                "group flex min-h-14 items-center gap-3 rounded-md px-2.5 py-2 text-[13px] transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2563EB]",
-                pathname.startsWith("/profile")
-                  ? "bg-white/[0.09] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.04)]"
-                  : "text-[#9AA5B3] hover:bg-white/[0.05] hover:text-white"
-              )}
-            >
+            <Link {...linkProps("/profile", "profile")}>
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/15 bg-white/[0.08] text-[11px] font-semibold text-white">
                 {initials(isDemoFallback ? "Demo workspace" : me?.name)}
               </span>
