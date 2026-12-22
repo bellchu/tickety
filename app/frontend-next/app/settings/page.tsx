@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, APIError } from "@/lib/api";
+import { directoryCount } from "@/lib/agent-search";
 import { queryKeys } from "@/lib/query-keys";
 import { canAccessAdministration, canAccessProtectedIntelligence, isDemoAdministrationContext } from "@/lib/auth";
 import {
@@ -19,8 +20,9 @@ import {
   Settings as SettingsIcon, Save, RefreshCw, CheckCircle2, AlertCircle,
   Users, Zap, Plus, Trash2, ShieldCheck, Activity,
   Power, KeyRound, Link2, SlidersHorizontal,
-  Mail, Search, ChevronLeft, ChevronRight, Route,
+  Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
+import { DirectorySearch } from "@/components/settings/DirectorySearch";
 import { DirectoryRefreshNotice, useDirectoryRefresh } from "@/components/admin/DirectoryRefresh";
 import { AtlassianConnectionTest, useAtlassianTest } from "@/components/settings/AtlassianConnectionTest";
 import { AtlassianSyncPanel } from "@/components/settings/AtlassianSyncPanel";
@@ -360,7 +362,6 @@ export default function SettingsPage() {
   );
   const jiraReady = ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_PROJECT_KEY", "JIRA_API_TOKEN"].every(keyReady);
   const confluenceReady = ["CONFLUENCE_BASE_URL", "CONFLUENCE_EMAIL", "CONFLUENCE_SPACE_ID", "CONFLUENCE_API_TOKEN"].every(keyReady);
-  const isExternalProvider = true;
   const sendgridReady = keyReady("SENDGRID_API_KEY") && Boolean(form.SENDGRID_FROM_EMAIL?.trim());
   const baselineForm = useMemo<SettingsType | null>(() => data ? {
     ...data,
@@ -937,8 +938,7 @@ export default function SettingsPage() {
           </p>
         </SettingsSection>
 
-        {/* ═══ External OAuth + Agent Sync (conditional) ═══ */}
-        {isExternalProvider && <AgentSection />}
+        <ExternalDirectory />
         </SettingsTabPanel>
         )}
 
@@ -1411,7 +1411,7 @@ function SettingsTabPanel({ tab, children }: { tab: SettingsTabId; children: Rea
 
 function SettingsSection({ id, title, subtitle, children }: { id?: string; title: string; subtitle?: string; children: React.ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-36 space-y-5 rounded-2xl border border-linen-400 bg-linen-50 p-5 shadow-sm sm:p-6">
+    <section id={id} className="scroll-mt-44 space-y-5 rounded-2xl sm:scroll-mt-36 border border-linen-400 bg-linen-50 p-5 shadow-sm sm:p-6">
       <div className="border-b border-linen-300 pb-4">
         <h2 className="text-lg font-semibold tracking-[-0.01em] text-ink-700">{title}</h2>
         {subtitle && <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-500">{subtitle}</p>}
@@ -1612,7 +1612,9 @@ function InfoTile({ label, value, mono }: { label: string; value: string; mono?:
   );
 }
 
-function AgentSection() {
+function ExternalDirectory() {
+  const searchRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLParagraphElement>(null);
   const directoryRefresh = useDirectoryRefresh();
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -1626,20 +1628,18 @@ function AgentSection() {
   const directory = directoryQuery.data;
   const users = directory?.users ?? [];
   const total = directory?.total ?? 0;
-  const firstResult = total > 0 ? offset + 1 : 0;
-  const lastResult = Math.min(offset + users.length, total);
+  const correctingPage = !!directory && total > 0 && !users.length && offset >= total;
   const hasFilters = Boolean(search || userType);
 
   useEffect(() => {
-    if (directory && directory.total > 0 && directory.users.length === 0 && offset >= directory.total) {
-      setOffset(Math.floor((directory.total - 1) / pageSize) * pageSize);
-    }
-  }, [directory, offset, pageSize]);
+    if (correctingPage) setOffset(Math.floor((total - 1) / pageSize) * pageSize);
+  }, [correctingPage, total, pageSize]);
 
-  const applySearch = () => {
-    setSearch(searchInput.trim());
-    setOffset(0);
-  };
+  function changePage(nextOffset: number) {
+    setOffset(nextOffset);
+    resultsRef.current?.focus({ preventScroll: true });
+    resultsRef.current?.scrollIntoView({ block: "start" });
+  }
 
   const selectUserType = (nextType: "" | "agent" | "requester") => {
     setUserType(nextType);
@@ -1647,6 +1647,7 @@ function AgentSection() {
   };
 
   const clearFilters = () => {
+    searchRef.current?.focus();
     setSearchInput("");
     setSearch("");
     setUserType("");
@@ -1657,19 +1658,15 @@ function AgentSection() {
     <SettingsSection
       id="settings-directory"
       title="External ITSM directory"
-      subtitle="Browse a large provider-owned directory without loading every agent and requester at once"
+      subtitle="Read-only provider profiles for ticket context"
     >
-      <div className="flex flex-col gap-4 rounded-xl border border-linen-400 bg-linen-100 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-semantic-primary shadow-sm"><Users className="h-5 w-5" aria-hidden="true" /></span>
-          <div className="min-w-0">
-          <p className="text-sm font-semibold text-ink-700">Separate identity domain</p>
-          <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-500">
-            This directory is a read-only snapshot for ticket context. Tickety OPS Tower sign-in, roles, passwords, profiles, and local assignments remain controlled only from the local user roster.
-          </p>
-          </div>
-        </div>
+      <div className="flex flex-col gap-3 rounded-xl border border-linen-400 bg-linen-100 p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+        <p className="max-w-xl text-xs leading-5 text-ink-600">
+          Refreshing updates provider profiles and groups. Manage local sign-in, roles and assignments in{" "}
+          <Link href="/agents" className="font-semibold text-ink-700 underline underline-offset-2">Agents</Link>.
+        </p>
         <Button
+          className="shrink-0"
           onClick={directoryRefresh.refresh}
           pending={directoryRefresh.pending}
           pendingLabel="Refreshing…"
@@ -1681,39 +1678,19 @@ function AgentSection() {
 
       <DirectoryRefreshNotice notice={directoryRefresh.notice} />
 
-      <div className="space-y-3 rounded-xl border border-linen-400 bg-linen-50 p-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 flex-1" role="search" aria-label="Search external ITSM directory">
-            <label className="relative block max-w-xl">
-              <span className="sr-only">Search external ITSM directory</span>
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-              <input
-                type="search"
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    applySearch();
-                  }
-                }}
-                className="input-base input-search pr-24"
-                placeholder="Search name, email, title, or provider ID"
-              />
-              <button type="button" onClick={applySearch} className="absolute right-1.5 top-1/2 min-h-8 -translate-y-1/2 rounded-md bg-ink-700 px-3 text-xs font-semibold text-white hover:bg-ink-600">Search</button>
-            </label>
-          </div>
-          <p className="text-xs text-ink-500" aria-live="polite">
-            {directoryQuery.isLoading
-              ? "Loading directory…"
-              : directoryQuery.isError
-                ? "Directory unavailable"
-                : `${total.toLocaleString()} matching ${total === 1 ? "entry" : "entries"}`}
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-3 border-t border-linen-300 pt-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap gap-2" aria-label="Filter directory by identity type">
+      <div className="space-y-3 rounded-xl border border-linen-400 bg-linen-50 p-3 sm:p-4">
+        <DirectorySearch
+          inputRef={searchRef}
+          value={searchInput}
+          applied={search}
+          onChange={setSearchInput}
+          onApply={(term) => {
+            setSearch(term);
+            setOffset(0);
+          }}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-linen-300 pt-3">
+          <div role="group" className="flex flex-auto flex-wrap gap-1 rounded-xl bg-linen-100 p-1 sm:flex-none" aria-label="Filter directory by identity type">
             {([
               ["", "All identities"],
               ["agent", "Agents"],
@@ -1722,27 +1699,28 @@ function AgentSection() {
               <button
                 key={value || "all"}
                 type="button"
+                aria-label={label}
                 aria-pressed={userType === value}
                 onClick={() => selectUserType(value)}
                 className={cn(
-                  "min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors",
+                  "min-h-10 flex-auto rounded-lg px-1.5 text-xs font-semibold transition-colors sm:px-3",
                   userType === value
-                    ? "border-clay-300 bg-[var(--color-primary-soft)] text-semantic-primary"
-                    : "border-linen-400 text-ink-500 hover:bg-linen-200 hover:text-ink-700"
+                    ? "bg-ink-700 text-white shadow-sm"
+                    : "text-ink-600 hover:bg-linen-200 hover:text-ink-700"
                 )}
               >
-                {label}
+                {value ? label : "All"}
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-auto flex-wrap items-center justify-between gap-2 sm:flex-none">
             {hasFilters && <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
             <label className="flex items-center gap-2 text-xs font-medium text-ink-500">
               Rows
               <select
                 value={pageSize}
                 onChange={(event) => { setPageSize(Number(event.target.value)); setOffset(0); }}
-                className="input-base min-h-9 w-20 py-1 text-xs"
+                className="input-base min-h-10 w-20! py-1 text-xs"
               >
                 {[25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
               </select>
@@ -1751,7 +1729,20 @@ function AgentSection() {
         </div>
       </div>
 
-      {directoryQuery.isLoading ? (
+      <p
+        ref={resultsRef}
+        role="status"
+        aria-atomic="true"
+        tabIndex={-1}
+        className="scroll-mt-44 rounded text-sm font-medium tabular-nums text-ink-600"
+      >
+        {directoryQuery.isLoading || correctingPage
+          ? "Loading directory…"
+          : directoryQuery.isError
+            ? "Directory unavailable"
+            : directoryCount(offset, users.length, total)}
+      </p>
+      {directoryQuery.isLoading || correctingPage ? (
         <div className="space-y-2">{Array.from({ length: 6 }, (_, item) => <Skeleton key={item} className="h-12 w-full" />)}</div>
       ) : directoryQuery.isError ? (
         <ErrorState
@@ -1801,14 +1792,11 @@ function AgentSection() {
           </DataTable>
           </DataTableViewport>
 
-          <nav aria-label="External ITSM directory pagination" className="flex flex-col gap-3 rounded-xl border border-linen-400 bg-linen-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-ink-500">
-              Showing <span className="font-semibold text-ink-700">{firstResult.toLocaleString()}–{lastResult.toLocaleString()}</span> of <span className="font-semibold text-ink-700">{total.toLocaleString()}</span>
-            </p>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="secondary" size="sm" disabled={offset === 0 || directoryQuery.isFetching} onClick={() => setOffset(Math.max(0, offset - pageSize))} leadingIcon={<ChevronLeft className="h-3.5 w-3.5" />}>Previous</Button>
-              <span className="min-w-16 text-center text-xs font-semibold text-ink-500">Page {Math.floor(offset / pageSize) + 1}</span>
-              <Button type="button" variant="secondary" size="sm" disabled={!directory?.has_more || directoryQuery.isFetching} onClick={() => setOffset(offset + pageSize)} trailingIcon={<ChevronRight className="h-3.5 w-3.5" />}>Next</Button>
+          <nav aria-label="External ITSM directory pagination" className="flex flex-col items-center justify-between gap-3 rounded-xl border border-linen-400 bg-linen-50 p-3 sm:flex-row">
+            <span className="text-xs font-semibold tabular-nums text-ink-600">Page {Math.floor(offset / pageSize) + 1} of {Math.ceil(total / pageSize).toLocaleString()}</span>
+            <div className="flex w-full gap-2 sm:w-auto">
+              <Button variant="secondary" size="sm" className="min-h-10 flex-1 px-2 sm:flex-auto" disabled={offset === 0 || directoryQuery.isFetching} onClick={() => changePage(offset - pageSize)} leadingIcon={<ChevronLeft className="h-3.5 w-3.5" />}>Previous</Button>
+              <Button variant="secondary" size="sm" className="min-h-10 flex-1 px-2 sm:flex-auto" disabled={!directory?.has_more || directoryQuery.isFetching} onClick={() => changePage(offset + pageSize)} trailingIcon={<ChevronRight className="h-3.5 w-3.5" />}>Next</Button>
             </div>
           </nav>
         </>

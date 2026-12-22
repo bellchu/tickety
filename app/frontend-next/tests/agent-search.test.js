@@ -37,3 +37,16 @@ test("roster links never show stale totals during filtering, errors or paginatio
     }
   }
 });
+
+test("directory result announcements cover single identities and partial last pages", () => {
+  const { directoryCount } = loadPureTs("agent-search.ts");
+  assert.equal(directoryCount(0, 0, 0), "No matching identities");
+  assert.equal(directoryCount(0, 1, 1), "1 matching identity");
+  for (const size of [25, 50, 100]) {
+    for (let total = 2; total <= 250; total++) {
+      const offset = Math.floor((total - 1) / size) * size;
+      const range = total === offset + 1 ? String(total) : (offset + 1) + "–" + total;
+      assert.equal(directoryCount(offset, total - offset, total), "Showing " + range + " of " + total + " identities");
+    }
+  }
+});

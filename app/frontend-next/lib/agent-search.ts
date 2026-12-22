@@ -19,3 +19,11 @@ export function rosterCount(
   if (query.isError) return "Unavailable";
   return `${count.toLocaleString()}${query.hasNextPage ? "+" : ""}`;
 }
+
+export function directoryCount(offset: number, count: number, total: number) {
+  if (!total) return "No matching identities";
+  if (total === 1) return "1 matching identity";
+  const first = (offset + 1).toLocaleString();
+  const last = Math.min(offset + count, total).toLocaleString();
+  return `Showing ${first === last ? first : first + "–" + last} of ${total.toLocaleString()} identities`;
+}

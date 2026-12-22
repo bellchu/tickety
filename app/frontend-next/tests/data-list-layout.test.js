@@ -145,7 +145,10 @@ test("settings use accessible tabs and a server-paginated external directory", (
   assert.match(settings, /activeTab === "integrations"/);
 
   assert.match(settings, /api\.getExternalUsers\(\{ search, userType, limit: pageSize, offset \}\)/);
-  assert.match(settings, /Search name, email, title, or provider ID/);
+  assert.match(settings, /<DirectorySearch/);
+  const directorySearch = read("components", "settings", "DirectorySearch.tsx");
+  assert.match(directorySearch, /Search by name, email, title or provider ID/);
+  assert.match(directorySearch, /<SearchField/);
   assert.match(settings, /All identities/);
   assert.match(settings, /External ITSM directory pagination/);
   assert.match(settings, /\[25, 50, 100\]/);
