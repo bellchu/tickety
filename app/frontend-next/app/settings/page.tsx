@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, APIError } from "@/lib/api";
 import { directoryCount } from "@/lib/agent-search";
+import { editSettings, pendingSettings, remainingSettings, settingsPayload, settingsSaveKey, type SettingsDraft } from "@/lib/settings-draft";
 import { SETTINGS_TABS, settingsKeyboardTab, settingsTabFromHash, type SettingsTabId } from "@/lib/settings-navigation";
 import { queryKeys } from "@/lib/query-keys";
 import { canAccessAdministration, canAccessProtectedIntelligence, isDemoAdministrationContext } from "@/lib/auth";
@@ -18,11 +19,12 @@ import {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
-  Settings as SettingsIcon, Save, RefreshCw, CheckCircle2, AlertCircle,
+  Settings as SettingsIcon, RefreshCw, CheckCircle2,
   Users, Zap, Plus, Trash2, ShieldCheck, Activity,
   Power, KeyRound, Link2, SlidersHorizontal,
   Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
+import { SettingsSaveBar } from "@/components/settings/SettingsSaveBar";
 import { DirectorySearch } from "@/components/settings/DirectorySearch";
 import { DirectoryRefreshNotice, useDirectoryRefresh } from "@/components/admin/DirectoryRefresh";
 import { AtlassianConnectionTest, useAtlassianTest } from "@/components/settings/AtlassianConnectionTest";
@@ -37,26 +39,6 @@ const PROVIDER_OPTIONS = [
 ];
 
 const PROVIDER_IDS = ["foundry", "custom"] as const;
-
-const API_READ_ONLY_KEYS = new Set([
-  "APP_MODE",
-  "TICKETY_ADMIN_SETTINGS_PORTAL_ENABLED",
-  "DATABASE_URL",
-  "NEXT_PUBLIC_API_URL",
-  "NEXT_PUBLIC_WS_URL",
-  "LLM_ALLOW_PRIVATE_ENDPOINTS",
-  "LLM_ALLOW_INSECURE_ENDPOINTS",
-  "LLM_ALLOWED_PROVIDER_HOSTS",
-  "TICKET_RAG_SCOPE_KEY",
-  "TICKET_RAG_V2_SCOPE_ALLOWLIST",
-]);
-
-const SSO_PORTAL_KEYS = new Set([
-  "SSO_ENABLED", "SSO_PROVIDER", "SSO_ENTRA_TENANT_ID", "SSO_OKTA_DOMAIN",
-  "SSO_OKTA_AUTH_SERVER_ID", "SSO_CLIENT_ID", "SSO_CLIENT_SECRET",
-  "SSO_DISCOVERY_URL", "SSO_ALLOWED_DOMAINS", "SSO_ALLOWED_GROUP_IDS",
-  "SSO_AUTO_PROVISION",
-]);
 
 type FreshserviceAuthMode = "api" | "oauth";
 type MaintenanceWindowUnit = "days" | "weeks";
@@ -176,9 +158,16 @@ export default function SettingsPage() {
   const { data, isLoading, error: settingsError } = settingsQuery;
   const { data: catalog, error: catalogError } = catalogQuery;
   const { data: version } = useQuery({ queryKey: ["version"], queryFn: api.getVersion, staleTime: Infinity });
-  const [form, setForm] = useState<Partial<SettingsType>>({});
-  const [saved, setSaved] = useState(false);
-  const [freshserviceAuthMode, setFreshserviceAuthMode] = useState<FreshserviceAuthMode>("api");
+  const baselineForm = useMemo<Partial<SettingsType>>(() => ({
+    ...data,
+    ITSM_PROVIDER: data?.ITSM_PROVIDER || "freshservice",
+  }), [data]);
+  const [draft, setDraft] = useState<SettingsDraft>({});
+  const form = useMemo(() => ({ ...baselineForm, ...draft }), [baselineForm, draft]);
+  const [authChoice, setFreshserviceAuthMode] = useState<FreshserviceAuthMode | null>(null);
+  const hasOAuthApp = data?.FRESHSERVICE_OAUTH_CLIENT_ID__set || data?.FRESHSERVICE_OAUTH_CLIENT_SECRET__set;
+  const hasOAuthCredentials = data?.FRESHSERVICE_OAUTH_ACCESS_TOKEN__set || (!data?.FRESHSERVICE_API_KEY__set && hasOAuthApp);
+  const freshserviceAuthMode = authChoice ?? (hasOAuthCredentials ? "oauth" : "api");
   const [repairWindowUnit, setRepairWindowUnit] = useState<MaintenanceWindowUnit>("days");
   const [repairWindowValue, setRepairWindowValue] = useState(7);
   const [destination, setDestination] = useState(() => settingsTabFromHash(""));
@@ -198,32 +187,18 @@ export default function SettingsPage() {
       : "");
 
   useEffect(() => {
-    if (data) {
-      setForm({
-        ...data,
-        ITSM_PROVIDER: data.ITSM_PROVIDER || "freshservice",
-      });
-      const hasOAuthApp = data.FRESHSERVICE_OAUTH_CLIENT_ID__set || data.FRESHSERVICE_OAUTH_CLIENT_SECRET__set;
-      if (data.FRESHSERVICE_OAUTH_ACCESS_TOKEN__set || (!data.FRESHSERVICE_API_KEY__set && hasOAuthApp)) {
-        setFreshserviceAuthMode("oauth");
-      }
-    }
-  }, [data]);
-
-  useEffect(() => {
     const syncTabFromHash = () => setDestination(settingsTabFromHash(window.location.hash));
     syncTabFromHash();
     window.addEventListener("hashchange", syncTabFromHash);
     return () => window.removeEventListener("hashchange", syncTabFromHash);
   }, []);
 
-  const formReady = form.ITSM_PROVIDER !== undefined;
   const revealDestination = useCallback((container: HTMLDivElement | null) => {
-    if (!container || !formReady || !destination.target) return;
+    if (!container || !destination.target) return;
     const tab = document.getElementById(`settings-tab-${destination.tab}`);
     tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
     document.getElementById(destination.target)?.scrollIntoView({ block: "start" });
-  }, [destination, formReady]);
+  }, [destination]);
 
   const selectSettingsTab = (tab: (typeof SETTINGS_TABS)[number]) => {
     window.history.replaceState(window.history.state, "", `#${tab.hash}`);
@@ -246,10 +221,12 @@ export default function SettingsPage() {
   };
 
   const mutation = useMutation({
-    mutationFn: api.updateSettings,
-    onSuccess: (result) => {
+    mutationKey: settingsSaveKey,
+    mutationFn: (payload: SettingsDraft) => api.updateSettings(payload),
+    onSuccess: (result, submitted) => {
       resetChecks();
-      setForm(result); setSaved(true);
+      queryClient.setQueryData(["settings"], result);
+      setDraft((current) => remainingSettings(current, submitted));
       queryClient.invalidateQueries({ queryKey: ["settings"] });
       queryClient.invalidateQueries({ queryKey: ["llm-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["sync-status"] });
@@ -282,12 +259,16 @@ export default function SettingsPage() {
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["tickets"] }); },
   });
 
+  const applyEdits = (changes: SettingsDraft) => {
+    const pending = pendingSettings(queryClient);
+    if (!pending && (mutation.isError || mutation.isSuccess)) mutation.reset();
+    setDraft((current) => editSettings(baselineForm, current, changes, pending));
+  };
+
   const handleChange = (key: keyof SettingsType, value: string) => {
-    if (mutation.isError) mutation.reset();
     if (String(key).startsWith("JIRA_")) jiraCheck.reset();
     if (String(key).startsWith("CONFLUENCE_")) confluenceCheck.reset();
-    setSaved(false);
-    setForm((prev) => ({ ...prev, [key]: value }));
+    applyEdits({ [key]: value });
   };
 
   const activeProviderId = useMemo(() => {
@@ -320,11 +301,9 @@ export default function SettingsPage() {
   const jiraReady = ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_PROJECT_KEY", "JIRA_API_TOKEN"].every(keyReady);
   const confluenceReady = ["CONFLUENCE_BASE_URL", "CONFLUENCE_EMAIL", "CONFLUENCE_SPACE_ID", "CONFLUENCE_API_TOKEN"].every(keyReady);
   const sendgridReady = keyReady("SENDGRID_API_KEY") && Boolean(form.SENDGRID_FROM_EMAIL?.trim());
-  const baselineForm = useMemo<SettingsType | null>(() => data ? {
-    ...data,
-    ITSM_PROVIDER: data.ITSM_PROVIDER || "freshservice",
-  } : null, [data]);
-  const isDirty = baselineForm ? JSON.stringify(form) !== JSON.stringify(baselineForm) : false;
+  const isDirty = Object.entries(draft).some(([key, value]) => value !== baselineForm[key]);
+  const payload = settingsPayload(baselineForm, draft);
+  const canSave = Object.keys(payload).length > 0;
 
   const handleProviderChange = (pid: string) => {
     const prov = catalog ? (catalog[pid] as LlmProvider) : undefined;
@@ -334,26 +313,19 @@ export default function SettingsPage() {
   };
 
   const handleItsmProviderChange = (provider: string) => {
-    setForm((prev) => {
-      const next = { ...prev, ITSM_PROVIDER: provider };
-      if (provider === "freshservice") {
-        next.SYNC_INTERVAL_SECONDS = next.SYNC_INTERVAL_SECONDS || "60";
-        next.FRESHSERVICE_TICKET_INCLUDES = next.FRESHSERVICE_TICKET_INCLUDES || "stats,requester";
-        next.FRESHSERVICE_OAUTH_SCOPES = next.FRESHSERVICE_OAUTH_SCOPES || FRESHSERVICE_DEFAULT_SCOPES;
-        if (!next.FRESHWORKS_ORG_DOMAIN && next.FRESHSERVICE_DOMAIN) {
-          next.FRESHWORKS_ORG_DOMAIN = next.FRESHSERVICE_DOMAIN;
-        }
-      }
-      return next;
-    });
+    const changes: SettingsDraft = { ITSM_PROVIDER: provider };
+    if (provider === "freshservice") {
+      if (!form.SYNC_INTERVAL_SECONDS) changes.SYNC_INTERVAL_SECONDS = "60";
+      if (!form.FRESHSERVICE_TICKET_INCLUDES) changes.FRESHSERVICE_TICKET_INCLUDES = "stats,requester";
+      if (!form.FRESHSERVICE_OAUTH_SCOPES) changes.FRESHSERVICE_OAUTH_SCOPES = FRESHSERVICE_DEFAULT_SCOPES;
+      if (!form.FRESHWORKS_ORG_DOMAIN && form.FRESHSERVICE_DOMAIN) changes.FRESHWORKS_ORG_DOMAIN = form.FRESHSERVICE_DOMAIN;
+    }
+    applyEdits(changes);
   };
 
   const normalizeFreshserviceDomain = () => {
-    setForm((prev) => {
-      const domain = normalizeDomain(prev.FRESHSERVICE_DOMAIN || "");
-      const orgDomain = prev.FRESHWORKS_ORG_DOMAIN || domain;
-      return { ...prev, FRESHSERVICE_DOMAIN: domain, FRESHWORKS_ORG_DOMAIN: orgDomain };
-    });
+    const domain = normalizeDomain(form.FRESHSERVICE_DOMAIN || "");
+    applyEdits({ FRESHSERVICE_DOMAIN: domain, FRESHWORKS_ORG_DOMAIN: form.FRESHWORKS_ORG_DOMAIN || domain });
   };
 
   const handleSubmit = () => {
@@ -361,17 +333,16 @@ export default function SettingsPage() {
       router.replace("/login?next=/settings");
       return;
     }
-    const payload: Record<string, string> = {};
-    for (const key of Object.keys(form)) {
-      const v = form[key as keyof SettingsType];
-      if (typeof v !== "string") continue;
-      if (v === "" && ((!SSO_PORTAL_KEYS.has(key) && key !== "SENDGRID_REPLY_TO_EMAIL") || key === "SSO_CLIENT_SECRET")) continue;
-      if (baselineForm && v === baselineForm[key as keyof SettingsType]) continue;
-      if (v.includes("****")) continue;
-      if (API_READ_ONLY_KEYS.has(key)) continue;
-      payload[key] = v;
-    }
-    mutation.mutate(payload);
+    if (canSave && !pendingSettings(queryClient)) mutation.mutate(payload);
+  };
+
+  const dismissChanges = () => {
+    if (pendingSettings(queryClient)) return;
+    document.getElementById(`settings-tab-${activeTab}`)?.focus();
+    setDraft({});
+    setFreshserviceAuthMode(null);
+    resetChecks();
+    mutation.reset();
   };
 
   if (authQuery.isLoading || (canAccessSettings && isLoading)) {
@@ -1124,26 +1095,15 @@ export default function SettingsPage() {
         </SettingsTabPanel>
         )}
 
-        {/* ═══ Save Bar ═══ */}
-        {(isDirty || saved || mutation.isError) && <div className="sticky bottom-4 z-30 flex flex-col gap-3 rounded-xl border border-linen-400 bg-linen-50/95 px-4 py-3 shadow-[var(--shadow-raised)] backdrop-blur sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-ink-500">{isDirty ? "You have unsaved configuration changes." : "Configuration is up to date."}</p>
-          <div className="flex items-center justify-end gap-3">
-          {saved && (
-            <span role="status" className="flex items-center gap-1.5 text-sm text-moss-600">
-              <CheckCircle2 className="w-4 h-4" /> Saved
-            </span>
-          )}
-          {mutation.isError && (
-            <span role="alert" className="flex items-center gap-1.5 text-sm text-rust-500">
-              <AlertCircle className="w-4 h-4" /> {mutation.error instanceof Error ? mutation.error.message : "Failed to save"}
-            </span>
-          )}
-          {isDirty && <Button type="button" variant="secondary" disabled={mutation.isPending} onClick={() => { if (baselineForm) setForm(baselineForm); resetChecks(); mutation.reset(); setSaved(false); }}>Discard</Button>}
-          <Button type="button" onClick={handleSubmit} disabled={!isDirty} pending={mutation.isPending} pendingLabel="Saving…" leadingIcon={<Save className="h-4 w-4" />}>
-            Save Changes
-          </Button>
-          </div>
-        </div>}
+        <SettingsSaveBar
+          dirty={isDirty}
+          canSave={canSave}
+          pending={mutation.isPending}
+          saved={mutation.isSuccess}
+          error={mutation.isError ? configErrorMessage(mutation.error, "Could not save changes.") : undefined}
+          onSave={handleSubmit}
+          onDismiss={dismissChanges}
+        />
       </div>
     </PageFrame>
   );
