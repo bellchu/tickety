@@ -23,8 +23,9 @@ import {
 import { MODEL_PROVIDERS, modelProviderId, switchModelProvider, validModelId, type ModelChoices } from "@/lib/model-options";
 import { SlaTargets } from "@/components/settings/SlaTargets";
 import { slaDefaults, slaErrors, slaTargets } from "@/lib/sla-targets";
-import { EmailLimits } from "@/components/settings/EmailLimits";
-import { emailDefaults, emailErrors, emailLimits } from "@/lib/email-settings";
+import { EmailFields } from "@/components/settings/EmailFields";
+import { SenderStatus } from "@/components/settings/SenderStatus";
+import { emailDefaults, emailErrors, emailFields, emailLimits, senderFields } from "@/lib/email-settings";
 import { OrganizationFields } from "@/components/settings/OrganizationFields";
 import { organizationErrors, organizationFields } from "@/lib/organization-settings";
 import { useOptionCreation } from "@/components/settings/TicketOptionCreator";
@@ -201,6 +202,7 @@ export default function SettingsPage() {
       queryClient.setQueryData(["settings"], result);
       setDraft((current) => remainingSettings(current, submitted));
       queryClient.invalidateQueries({ queryKey: ["settings"] });
+      queryClient.invalidateQueries({ queryKey: ["email-status"] });
       queryClient.invalidateQueries({ queryKey: ["llm-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["sync-status"] });
       queryClient.invalidateQueries({ queryKey: ["confluence-sync"] });
@@ -269,7 +271,6 @@ export default function SettingsPage() {
   );
   const jiraReady = ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_PROJECT_KEY", "JIRA_API_TOKEN"].every(keyReady);
   const confluenceReady = ["CONFLUENCE_BASE_URL", "CONFLUENCE_EMAIL", "CONFLUENCE_SPACE_ID", "CONFLUENCE_API_TOKEN"].every(keyReady);
-  const sendgridReady = keyReady("SENDGRID_API_KEY") && Boolean(form.SENDGRID_FROM_EMAIL?.trim());
   const isDirty = Object.entries(draft).some(([key, value]) => value !== baselineForm[key]);
   const payload = settingsPayload(baselineForm, effectiveDraft);
   const invalidModel = draft.DEFAULT_MODEL !== undefined && !validModelId(draft.DEFAULT_MODEL);
@@ -278,7 +279,7 @@ export default function SettingsPage() {
   const deliveryErrors = emailErrors(baselineForm, draft);
   const invalidField = settingsReview("settings-sla", slaTargets, targetErrors)
     ?? settingsReview("settings-workspace", organizationFields, brandingErrors)
-    ?? settingsReview("settings-email", emailLimits, deliveryErrors);
+    ?? settingsReview("settings-email", emailFields, deliveryErrors);
   const canSave = !invalidField && !invalidModel && Object.keys(payload).length > 0;
   const reviewField = () => {
     if (!invalidField) return;
@@ -817,26 +818,24 @@ export default function SettingsPage() {
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-semantic-primary shadow-sm"><Mail className="h-5 w-5" aria-hidden="true" /></span>
               <div>
                 <p className="text-sm font-semibold text-ink-700">Outbound email via SendGrid</p>
-                <p className="mt-1 text-xs leading-5 text-ink-500">The API key remains server-side and is always masked after saving. Use a sender address authenticated in your SendGrid account.</p>
+                <p className="mt-1 text-xs leading-5 text-ink-500">The saved API key stays masked. The status checks saved settings without sending an email.</p>
               </div>
             </div>
-            {sendgridReady ? <ReadyPill /> : <OffPill />}
+            <SenderStatus
+              invalid={senderFields.some(({ key }) => deliveryErrors[key])}
+              edited={form.SENDGRID_API_KEY !== baselineForm.SENDGRID_API_KEY || senderFields.some(({ key }) => form[key] !== baselineForm[key])}
+            />
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
             <SecretField label="SendGrid API key" value={form.SENDGRID_API_KEY} onChange={(value) => handleChange("SENDGRID_API_KEY", value)} placeholder="SG.…" />
-            <Field label="Verified sender email" ready={Boolean(form.SENDGRID_FROM_EMAIL?.trim())}>
-              <input type="email" value={form.SENDGRID_FROM_EMAIL || ""} onChange={(event) => handleChange("SENDGRID_FROM_EMAIL", event.target.value)} placeholder="support@example.com" className="input-base" />
-            </Field>
-            <Field label="Sender name">
-              <input type="text" maxLength={100} value={form.SENDGRID_FROM_NAME || ""} onChange={(event) => handleChange("SENDGRID_FROM_NAME", event.target.value)} placeholder={form.ORG_NAME || "Tickety OPS Tower"} className="input-base" />
-            </Field>
-            <Field label="Reply-to email">
-              <input type="email" value={form.SENDGRID_REPLY_TO_EMAIL || ""} onChange={(event) => handleChange("SENDGRID_REPLY_TO_EMAIL", event.target.value)} placeholder="helpdesk@example.com (optional)" className="input-base" />
-            </Field>
+            <EmailFields fields={senderFields} values={form} baseline={baselineForm} errors={deliveryErrors} onChange={handleChange} />
           </div>
 
-          <EmailLimits values={form} baseline={baselineForm} errors={deliveryErrors} onChange={handleChange} />
+          <fieldset className="grid min-w-0 gap-4 border-t border-linen-400 pt-4 md:grid-cols-2">
+            <legend className="pr-3 text-sm font-semibold text-ink-700">Delivery limits</legend>
+            <EmailFields fields={emailLimits} values={form} baseline={baselineForm} errors={deliveryErrors} onChange={handleChange} />
+          </fieldset>
 
           <div className="flex flex-col gap-3 rounded-xl border border-linen-400 bg-linen-50 p-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs leading-5 text-ink-500">Once the API key and verified sender are saved, signed-in team members can address separate private deliveries to agents or synced requesters.</p>
