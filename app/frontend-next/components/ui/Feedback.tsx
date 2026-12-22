@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, HTMLAttributes, ReactNode } from "react";
 import { AlertCircle, CheckCircle2, Info, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button, type ButtonProps } from "./Button";
@@ -12,26 +12,35 @@ const alertStyles: Record<AlertVariant, { container: string; icon: typeof Info }
   danger: { container: "border-rust-400/40 bg-[var(--color-danger-soft)] text-rust-600", icon: AlertCircle },
 };
 
-export interface AlertProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
+export interface AlertProps extends Omit<ComponentPropsWithRef<"div">, "title"> {
   variant?: AlertVariant;
+  density?: "comfortable" | "compact";
   title?: ReactNode;
   action?: ReactNode;
 }
 
-export function Alert({ variant = "info", title, action, className, children, ...props }: AlertProps) {
+export function Alert({ variant = "info", density = "comfortable", title, action, className, children, ...props }: AlertProps) {
   const Icon = alertStyles[variant].icon;
+  const compact = density === "compact";
   return (
     <div
       role={variant === "danger" ? "alert" : "status"}
-      className={cn("flex min-w-0 flex-col items-start gap-3 rounded-xl border px-4 py-3 text-sm xs:flex-row", alertStyles[variant].container, className)}
+      className={cn(
+        "flex min-w-0 rounded-xl border text-sm",
+        compact
+          ? "flex-wrap items-center gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-3"
+          : "flex-col items-start gap-3 px-4 py-3 xs:flex-row",
+        alertStyles[variant].container,
+        className
+      )}
       {...props}
     >
       <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-      <div className="min-w-0 flex-1">
+      <div className={cn("min-w-0 flex-1", compact && "basis-36 [overflow-wrap:anywhere]")}>
         {title && <div className="font-semibold">{title}</div>}
         {children && <div className={cn("break-words leading-5 [overflow-wrap:anywhere]", title && "mt-0.5")}>{children}</div>}
       </div>
-      {action && <div className="max-w-full shrink-0 self-end xs:self-auto">{action}</div>}
+      {action && <div className={cn("max-w-full shrink-0", compact ? "ml-auto" : "self-end xs:self-auto")}>{action}</div>}
     </div>
   );
 }

@@ -2,14 +2,15 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
-const { loadComponentTs } = require("./helpers/load-pure-ts");
+const { loadComponentTs, loadPureTs } = require("./helpers/load-pure-ts");
 
 const { TimeReportFilter } = loadComponentTs("time/TimeReportFilter.tsx", {
   react: React,
   "react/jsx-runtime": require("react/jsx-runtime"),
+  "@/lib/time-entry": loadPureTs("time-entry.ts"),
   "@/components/ui": {
     Button: ({ children }) => React.createElement("button", null, children),
-    Alert: ({ title, action }) => React.createElement("div", null, title, action),
+    Alert: ({ title, children, action }) => React.createElement("div", null, title, children, action),
   },
 });
 
@@ -48,4 +49,21 @@ test("lookup failures retain the applied ID with a route back to all tickets", (
   assert.match(html, /Clear ticket filter/);
   assert.match(html, /Retry tickets/);
   assert.doesNotMatch(html, /outside the recent list/);
+});
+
+test("a receipt identifies the saved ticket and offers to switch only outside the filter", () => {
+  for (const value of ["", "T1", "T2"]) {
+    for (const ticket_id of ["T1", "T2", "T<&>"]) {
+      for (const [minutes, duration] of [[1, "1m"], [60, "1h"], [85, "1h 25m"], [1440, "24h"]]) {
+        const html = render({ value, recorded: { ticket_id, minutes } });
+        const outside = Boolean(value && value !== ticket_id);
+        assert.ok(html.includes("Recorded " + duration + " on <bdi>" + (ticket_id === "T<&>" ? "T&lt;&amp;&gt;" : ticket_id) + "</bdi>"));
+        assert.equal(html.includes("outside the current filter"), outside);
+        assert.equal(html.includes("Show ticket"), outside);
+        assert.match(html, /Dismiss/);
+        assert.doesNotMatch(html, /refreshed/i);
+      }
+    }
+  }
+  assert.doesNotMatch(render({ value: "T1" }), /Recorded|Dismiss|Show ticket/);
 });

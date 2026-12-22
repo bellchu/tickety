@@ -1,4 +1,20 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type { Ticket } from "./types";
+
+export function formatDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  if (!hours) return `${remainder}m`;
+  return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
+}
+
+export function timeReportKey(ticketId: string) {
+  return ["timeReport", ticketId] as const;
+}
+
+export function refreshTimeReports(client: QueryClient, ticketId: string) {
+  return Promise.all(["", ticketId].map(id => client.resetQueries({ queryKey: timeReportKey(id) })));
+}
 
 interface TimeEntryDraft {
   tickets: Ticket[];

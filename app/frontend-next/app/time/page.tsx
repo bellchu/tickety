@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useDebounce } from "use-debounce";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Clock3, Plus, Ticket as TicketIcon, Timer } from "lucide-react";
@@ -9,18 +9,11 @@ import { TimeReportFilter } from "@/components/time/TimeReportFilter";
 import { SearchField } from "@/components/ui/SearchField";
 import { api } from "@/lib/api";
 import { ticketSearchState } from "@/lib/ticket-search";
-import { timeEntryDraft } from "@/lib/time-entry";
+import { formatDuration, refreshTimeReports, timeEntryDraft, timeReportKey } from "@/lib/time-entry";
 import { formatLocalDateTime, resolvedLocalTimeZone } from "@/lib/date-time";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
 const TIME_ENTRY_PAGE_SIZE = 25;
-
-function formatDuration(minutes: number) {
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  if (!hours) return `${remainder}m`;
-  return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
-}
 
 function formatDate(value: string | null) {
   return formatLocalDateTime(value, { dateStyle: "medium" });
@@ -31,19 +24,20 @@ export default function TimePage() {
   const [ticketFilter, setTicketFilter] = useState("");
   const [entryOffset, setEntryOffset] = useState(0);
   const [formOpen, setFormOpen] = useState(false);
-  const [notice, setNotice] = useState(false);
+  const summaryRef = useRef<HTMLElement>(null);
+  const entriesRef = useRef<HTMLElement>(null);
   const localTimeZone = resolvedLocalTimeZone();
   const meQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const role = (meQuery.data?.role || "").toLowerCase();
   const selfUserId = role === "admin" || role === "supervisor" ? meQuery.data?.id : undefined;
   const reportScope = { ticketId: ticketFilter || undefined, userId: selfUserId };
   const summaryQuery = useQuery({
-    queryKey: ["timeSummary", localTimeZone, ticketFilter, selfUserId],
+    queryKey: [...timeReportKey(ticketFilter), "summary", selfUserId, localTimeZone],
     queryFn: () => api.getTimeSummary(localTimeZone, reportScope),
     enabled: meQuery.isSuccess,
   });
   const entriesQuery = useQuery({
-    queryKey: ["timeEntries", ticketFilter, selfUserId, TIME_ENTRY_PAGE_SIZE, entryOffset],
+    queryKey: [...timeReportKey(ticketFilter), "entries", selfUserId, TIME_ENTRY_PAGE_SIZE, entryOffset],
     queryFn: () => api.getTimeEntries({
       ...reportScope,
       limit: TIME_ENTRY_PAGE_SIZE,
@@ -57,15 +51,25 @@ export default function TimePage() {
   });
   const createMutation = useMutation({
     mutationFn: ({ ticketId, description, minutes }: TimeEntryInput) => api.createTimeEntry(ticketId, description, minutes),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["timeEntries"] });
-      void queryClient.invalidateQueries({ queryKey: ["timeSummary"] });
-      setEntryOffset(0);
+    onSuccess: entry => {
+      void refreshTimeReports(queryClient, entry.ticket_id);
+      if (!ticketFilter || ticketFilter === entry.ticket_id) setEntryOffset(0);
       setFormOpen(false);
-      setNotice(true);
     },
   });
-  const entries = useMemo(() => entriesQuery.data?.entries ?? [], [entriesQuery.data]);
+  const openForm = () => {
+    createMutation.reset();
+    setFormOpen(true);
+  };
+  const retrySummary = () => {
+    summaryRef.current?.focus();
+    void summaryQuery.refetch();
+  };
+  const retryEntries = () => {
+    entriesRef.current?.focus();
+    void entriesQuery.refetch();
+  };
+  const entries = entriesQuery.data?.entries ?? [];
   const entryPageLimit = entriesQuery.data?.limit ?? TIME_ENTRY_PAGE_SIZE;
   const entryPageOffset = entriesQuery.data?.offset ?? entryOffset;
   const firstEntry = entries.length > 0 ? entryPageOffset + 1 : 0;
@@ -76,11 +80,11 @@ export default function TimePage() {
 
   return (
     <PageFrame>
-      <PageHeader eyebrow="Work accounting" icon={<Clock3 className="h-4 w-4" />} title="My time" description="Log work and review your time by ticket." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => { createMutation.reset(); setFormOpen(true); }}>Log time</Button>} />
-
-      {notice && <Alert variant="success" title="Time entry recorded" action={<Button size="sm" variant="ghost" onClick={() => setNotice(false)}>Dismiss</Button>}>Summaries and ticket totals have been refreshed.</Alert>}
+      <PageHeader eyebrow="Work accounting" icon={<Clock3 className="h-4 w-4" />} title="My time" description="Log work and review your time by ticket." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={openForm}>Log time</Button>} />
 
       <TimeReportFilter
+        recorded={createMutation.data}
+        onDismiss={createMutation.reset}
         value={ticketFilter}
         tickets={ticketsQuery.data?.tickets ?? []}
         hasMore={Boolean(ticketsQuery.data?.hasMore)}
@@ -91,14 +95,26 @@ export default function TimePage() {
         onRetry={() => void ticketsQuery.refetch()}
       />
 
-      <section aria-label="Time summary" className="grid gap-3 sm:grid-cols-3">
-        <Metric label="Total recorded" value={summaryQuery.data ? `${summaryQuery.data.total_hours.toFixed(1)}h` : "—"} detail={ticketFilter ? "Time on the selected ticket" : "Time across all tickets"} loading={summaryQuery.isLoading} icon={<Timer className="h-4 w-4" />} />
-        <Metric label="Today" value={summaryQuery.data ? `${summaryQuery.data.today_hours.toFixed(1)}h` : "—"} detail="Recorded during your local day" loading={summaryQuery.isLoading} icon={<Clock3 className="h-4 w-4" />} />
-        <Metric label="Average per ticket" value={average == null ? "—" : `${average.toFixed(1)}h`} detail={summaryTicketCount ? `Based on ${summaryTicketCount} ticket${summaryTicketCount === 1 ? "" : "s"} in this scope` : "No ticket activity in this view"} loading={summaryQuery.isLoading} icon={<TicketIcon className="h-4 w-4" />} />
+      <section ref={summaryRef} tabIndex={-1} aria-label="Time summary" aria-busy={summaryQuery.isFetching}>
+        {summaryQuery.isError ? (
+          <Alert
+            variant="warning"
+            density="compact"
+            title="Summary unavailable"
+            action={<Button size="sm" variant="secondary" pending={summaryQuery.isFetching} pendingLabel="Retrying…" onClick={retrySummary}>Retry summary</Button>}
+          >
+            Retry to load the latest totals for this filter.
+          </Alert>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Metric label="Total recorded" value={summaryQuery.data ? `${summaryQuery.data.total_hours.toFixed(1)}h` : "—"} detail={ticketFilter ? "Time on the selected ticket" : "Time across all tickets"} loading={summaryQuery.isLoading} icon={<Timer className="h-4 w-4" />} />
+            <Metric label="Today" value={summaryQuery.data ? `${summaryQuery.data.today_hours.toFixed(1)}h` : "—"} detail="Recorded during your local day" loading={summaryQuery.isLoading} icon={<Clock3 className="h-4 w-4" />} />
+            <Metric label="Average per ticket" value={average == null ? "—" : `${average.toFixed(1)}h`} detail={summaryTicketCount ? `Based on ${summaryTicketCount} ticket${summaryTicketCount === 1 ? "" : "s"} in this scope` : "No ticket activity in this view"} loading={summaryQuery.isLoading} icon={<TicketIcon className="h-4 w-4" />} />
+          </div>
+        )}
       </section>
-      {summaryQuery.isError && <Alert variant="warning" title="Summary unavailable">Time entries can still be reviewed and recorded.</Alert>}
 
-      <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm">
+      <section ref={entriesRef} tabIndex={-1} aria-label="Recorded entries" aria-busy={entriesQuery.isFetching} className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm">
         <div className="border-b border-linen-400 p-4">
           <h2 className="text-sm font-semibold text-ink-700">Recorded entries</h2>
           <p className="mt-1 text-xs text-ink-500">
@@ -107,7 +123,7 @@ export default function TimePage() {
               : "No entries in the current view"}
           </p>
         </div>
-        {entriesQuery.isLoading ? <div className="space-y-3 p-5" aria-label="Loading time entries">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div> : entriesQuery.isError ? <ErrorState className="m-5" title="Time entries could not be loaded" description="The current filter was preserved. Try the request again." onRetry={() => void entriesQuery.refetch()} retrying={entriesQuery.isFetching} /> : entries.length === 0 ? <EmptyState className="m-5" icon={<Clock3 className="h-5 w-5" />} title={ticketFilter ? "No time recorded for this ticket" : "No time entries yet"} description={ticketFilter ? "Select another ticket or add the first entry for this work item." : "Log work as it happens to keep reporting accurate."} action={<Button onClick={() => setFormOpen(true)}>Log time</Button>} /> : <>
+        {entriesQuery.isLoading ? <div className="space-y-3 p-5" aria-label="Loading time entries">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div> : entriesQuery.isError ? <ErrorState className="m-5" title="Time entries could not be loaded" description="The current filter was preserved. Try the request again." onRetry={retryEntries} retrying={entriesQuery.isFetching} /> : entries.length === 0 ? <EmptyState className="m-5" icon={<Clock3 className="h-5 w-5" />} title={ticketFilter ? "No time recorded for this ticket" : "No time entries yet"} description={ticketFilter ? "Select another ticket or add the first entry for this work item." : "Log work as it happens to keep reporting accurate."} action={<Button onClick={openForm}>Log time</Button>} /> : <>
           <div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">{entries.map((entry) => <DataListCard key={entry.id}><div className="flex min-w-0 items-start justify-between gap-4"><div className="min-w-0 flex-1"><ListText text={entry.description} lines={3} className="text-sm font-semibold leading-5 text-ink-700" /><ListText text={`Ticket ${entry.ticket_id.slice(0, 8)} · ${entry.user_name || entry.user_id}`} lines={2} className="mt-1 text-xs text-ink-500" /></div><span className="shrink-0 text-sm font-semibold tabular-nums text-ink-700">{formatDuration(entry.minutes)}</span></div><p className="mt-3 border-t border-linen-300 pt-3 text-xs text-ink-400">{formatDate(entry.entry_date)}</p></DataListCard>)}</div>
           <DataTableViewport label="Recorded time entries" className="hidden md:block"><DataTable className="min-w-[640px]"><colgroup><col className="w-[46%]" /><col className="w-[24%]" /><col className="w-[14%]" /><col className="w-[16%]" /></colgroup><thead className="bg-linen-100 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-400"><tr><th scope="col" className="px-5 py-3">Work item</th><th scope="col" className="px-4 py-3">Contributor</th><th scope="col" className="px-4 py-3 text-right">Duration</th><th scope="col" className="px-5 py-3">Date</th></tr></thead><tbody className="divide-y divide-linen-300">{entries.map((entry) => <tr key={entry.id} className="hover:bg-linen-100"><td className="px-5 py-4"><ListText text={entry.description} lines={2} className="font-medium leading-5 text-ink-700" /><span className="mt-1 block font-mono text-[11px] font-semibold text-ink-400">Ticket {entry.ticket_id.slice(0, 8)}</span></td><td className="px-4 py-4"><ListText text={entry.user_name || entry.user_id} lines={2} className="text-xs text-ink-500" /></td><td className="px-4 py-4 text-right font-semibold tabular-nums text-ink-700">{formatDuration(entry.minutes)}</td><td className="px-5 py-4 text-xs text-ink-500">{formatDate(entry.entry_date)}</td></tr>)}</tbody></DataTable></DataTableViewport>
           <nav aria-label="Time entry pagination" className="flex flex-col gap-3 border-t border-linen-400 bg-linen-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
