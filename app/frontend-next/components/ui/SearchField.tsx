@@ -3,18 +3,17 @@
 import { useId, useRef } from "react";
 import { Search, X } from "lucide-react";
 import { IconButton } from "@/components/ui/Button";
-import { MAX_TICKET_SEARCH } from "@/lib/ticket-queue";
 
-interface TicketSearchFieldProps {
+interface SearchFieldProps {
   label: string;
   clearLabel: string;
   placeholder: string;
   value: string;
-  tooLong: boolean;
+  error?: string;
   onChange: (value: string) => void;
 }
 
-export function TicketSearchField({ label, clearLabel, placeholder, value, tooLong, onChange }: TicketSearchFieldProps) {
+export function SearchField({ label, clearLabel, placeholder, value, error, onChange }: SearchFieldProps) {
   const input = useRef<HTMLInputElement>(null);
   const errorId = useId();
   return (
@@ -28,8 +27,8 @@ export function TicketSearchField({ label, clearLabel, placeholder, value, tooLo
           value={value}
           placeholder={placeholder}
           aria-label={label}
-          aria-invalid={tooLong}
-          aria-describedby={tooLong ? errorId : undefined}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
           onChange={(event) => onChange(event.target.value)}
         />
         {value && (
@@ -45,7 +44,7 @@ export function TicketSearchField({ label, clearLabel, placeholder, value, tooLo
           />
         )}
       </div>
-      {tooLong && <p id={errorId} role="alert" className="mt-2 text-xs text-semantic-danger">Use {MAX_TICKET_SEARCH} characters or fewer to search.</p>}
+      {error && <p id={errorId} role="alert" className="mt-2 text-xs text-semantic-danger">{error}</p>}
     </div>
   );
 }

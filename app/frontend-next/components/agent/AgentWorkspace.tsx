@@ -24,8 +24,8 @@ import {
   TimerReset,
   Users,
 } from "lucide-react";
-import { TicketSearchField } from "@/components/ticket/TicketSearchField";
-import { ticketSearch } from "@/lib/ticket-queue";
+import { SearchField } from "@/components/ui/SearchField";
+import { TICKET_SEARCH_ERROR, ticketSearch } from "@/lib/ticket-queue";
 import { api } from "@/lib/api";
 import type {
   AgentWorkspaceFolder,
@@ -377,12 +377,12 @@ export function AgentWorkspace() {
               </div>
             )}
             <div className="mt-3">
-              <TicketSearchField
+              <SearchField
                 label="Search current inbox"
                 clearLabel="Clear inbox search"
                 placeholder="Search this inbox"
                 value={searchInput}
-                tooLong={tooLong}
+                error={tooLong ? TICKET_SEARCH_ERROR : undefined}
                 onChange={value => {
                   setSearchInput(value);
                   if (!value.trim()) setSearch("");

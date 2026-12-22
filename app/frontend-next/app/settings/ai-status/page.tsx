@@ -22,8 +22,8 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { TicketSearchField } from "@/components/ticket/TicketSearchField";
-import { ticketSearch } from "@/lib/ticket-queue";
+import { SearchField } from "@/components/ui/SearchField";
+import { TICKET_SEARCH_ERROR, ticketSearch } from "@/lib/ticket-queue";
 import { api, APIError } from "@/lib/api";
 import { canAccessAdministration } from "@/lib/auth";
 import { formatLocalDateTime, parseApiDateTime, resolvedLocalTimeZone, toLocalDateTimeInput } from "@/lib/date-time";
@@ -498,12 +498,12 @@ export default function AIStatusPage() {
             </div>
           </div>
           <form onSubmit={submitSearch} className="flex w-full max-w-md flex-col items-stretch gap-2 xs:flex-row xs:items-start xl:mt-6 xl:w-96 xl:shrink-0" role="search">
-            <TicketSearchField
+            <SearchField
               label="Search AI tasks"
               clearLabel="Clear AI task search"
               placeholder="Ticket subject or ID"
               value={searchInput}
-              tooLong={tooLong}
+              error={tooLong ? TICKET_SEARCH_ERROR : undefined}
               onChange={value => {
                 setSearchInput(value);
                 if (!value.trim()) {

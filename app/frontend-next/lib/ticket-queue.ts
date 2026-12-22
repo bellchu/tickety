@@ -1,6 +1,7 @@
 import type { TicketListParams, UserOut } from "./types";
 
 export const MAX_TICKET_SEARCH = 200;
+export const TICKET_SEARCH_ERROR = `Use ${MAX_TICKET_SEARCH} characters or fewer to search.`;
 
 export function ticketSearch(input: string) {
   const term = input.trim();

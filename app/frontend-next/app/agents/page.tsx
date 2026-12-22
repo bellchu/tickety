@@ -2,14 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, RefreshCw, Search, ShieldCheck, Trash2, Unlink, UserCog, Users } from "lucide-react";
+import { ArrowDown, Plus, RefreshCw, Search, ShieldCheck, Trash2, Unlink, UserCog, Users } from "lucide-react";
 import { Alert, Badge, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
 import { api, APIError } from "@/lib/api";
 import { canAccessAdministration, isDemoContext } from "@/lib/auth";
+import { agentSearch, rosterCount } from "@/lib/agent-search";
 import { providerSelection } from "@/lib/agent-identity";
 import { accountChanges, accountDraft, type AccountSave } from "@/lib/agent-account";
 import type { UserExternalIdentityLink, UserOut } from "@/lib/types";
 import { AgentAccessDialog, type AgentAccessChange } from "@/components/admin/AgentAccessDialog";
+import { SearchField } from "@/components/ui/SearchField";
 import { AgentActions } from "@/components/admin/AgentActions";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
@@ -17,7 +19,7 @@ const ROLES = [
   { value: "admin", label: "Admin", icon: ShieldCheck, description: "Full platform and access control" },
   { value: "supervisor", label: "Supervisor", icon: UserCog, description: "Queue, team, and reporting oversight" },
   { value: "agent", label: "Agent", icon: Users, description: "Assigned work and ticket updates" },
-];
+] as const;
 const USER_PAGE_SIZE = 50;
 
 function roleVariant(role: string): "danger" | "warning" | "success" | "neutral" {
@@ -45,13 +47,14 @@ export default function AgentsPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [notice, setNotice] = useState<{ message: string; section?: "active" | "inactive" } | null>(null);
 
+  const { term, error: searchError, pending: searchPending } = agentSearch(search, debouncedSearch);
+  const canSearch = canManageUsers && !searchError && !searchPending;
+
   useEffect(() => {
-    const timer = window.setTimeout(
-      () => setDebouncedSearch(search.trim()),
-      300,
-    );
+    if (!searchPending) return;
+    const timer = window.setTimeout(() => setDebouncedSearch(term), 300);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [searchPending, term]);
 
   const usersQuery = useInfiniteQuery({
     queryKey: ["users", "active", debouncedSearch],
@@ -66,7 +69,7 @@ export default function AgentsPage() {
     getNextPageParam: (lastPage) => lastPage.hasMore
       ? lastPage.offset + lastPage.limit
       : undefined,
-    enabled: canManageUsers,
+    enabled: canSearch,
   });
   const inactiveUsersQuery = useInfiniteQuery({
     queryKey: ["users", "inactive", debouncedSearch],
@@ -80,7 +83,7 @@ export default function AgentsPage() {
     getNextPageParam: (lastPage) => lastPage.hasMore
       ? lastPage.offset + lastPage.limit
       : undefined,
-    enabled: canManageUsers,
+    enabled: canSearch,
   });
 
   const setIdentityMutation = useMutation({
@@ -107,7 +110,7 @@ export default function AgentsPage() {
   const identityLinksQuery = useQuery({
     queryKey: ["agent-identity-links", visibleUserIds],
     queryFn: () => api.getAgentIdentityLinks(visibleUserIds),
-    enabled: canManageUsers && visibleUserIds.length > 0,
+    enabled: canSearch && visibleUserIds.length > 0,
   });
   const linksByUser = useMemo(() => {
     const result = new Map<string, UserExternalIdentityLink[]>();
@@ -118,6 +121,8 @@ export default function AgentsPage() {
   }, [identityLinksQuery.data]);
 
   const activeRoleCounts = usersQuery.data?.pages[0]?.activeRoleCounts;
+  const loadingActive = searchPending || usersQuery.isLoading;
+  const loadingInactive = searchPending || inactiveUsersQuery.isLoading;
   const retrying = usersQuery.isFetching && !usersQuery.isLoading;
   const hasIdentitySnapshot = identityLinksQuery.data !== undefined;
   const identityLinksLoading = identityLinksQuery.isLoading && !hasIdentitySnapshot;
@@ -153,173 +158,198 @@ export default function AgentsPage() {
   }
 
   return (
-    <PageFrame>
-      <PageHeader eyebrow="Team operations" icon={<Users className="h-4 w-4" />} title="Agents" description="Manage operational roles, access, and team capacity from one controlled roster." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => setAccount("new")}>Add agent</Button>} />
+    <PageFrame className="space-y-4 sm:space-y-4 sm:[@media(min-height:32rem)]:space-y-6">
+      <PageHeader
+        className="pb-4"
+        eyebrow="Team operations"
+        icon={<Users className="h-4 w-4" />}
+        title="Agents"
+        description="Manage account access, roles and work identities."
+        actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => setAccount("new")}>Add agent</Button>}
+      />
 
       {!notice?.section && feedback}
 
-      {usersQuery.isLoading ? (
-        <section aria-label="Loading role coverage" aria-busy="true" className="grid gap-3 sm:grid-cols-3">
-          {ROLES.map(({ value }) => <Skeleton key={value} className="h-36 w-full" rounded="lg" />)}
-        </section>
-      ) : !usersQuery.isError ? (
-        <section aria-label="Role coverage" className="grid gap-3 sm:grid-cols-3">
-          {ROLES.map(({ value, label, icon: Icon, description }) => (
-            <div key={value} className="rounded-2xl border border-linen-400 bg-linen-50 p-4 shadow-sm">
-              <div className="flex items-start justify-between gap-4">
-                <span className="grid h-9 w-9 place-items-center rounded-xl bg-linen-200 text-ink-500"><Icon className="h-4 w-4" aria-hidden="true" /></span>
-                <span className="text-2xl font-semibold tabular-nums text-ink-700">{activeRoleCounts?.[value as "admin" | "supervisor" | "agent"] ?? 0}</span>
-              </div>
-              <p className="mt-4 text-sm font-semibold text-ink-700">{label}</p>
-              <p className="mt-1 text-xs leading-5 text-ink-500">{description}</p>
+      <section aria-label="All active agents by role" aria-busy={usersQuery.isLoading} className="grid grid-cols-3 gap-1.5 sm:[@media(min-height:32rem)]:gap-3">
+        {ROLES.map(({ value, label, icon: Icon, description }) => (
+          <div key={value} className="min-w-0 rounded-xl border border-linen-400 bg-linen-50 px-1 py-2 text-center shadow-sm sm:[@media(min-height:32rem)]:rounded-2xl sm:[@media(min-height:32rem)]:p-4 sm:[@media(min-height:32rem)]:text-left">
+            <div className="flex items-center justify-center gap-2 sm:[@media(min-height:32rem)]:justify-between">
+              <span className="hidden h-9 w-9 shrink-0 place-items-center rounded-xl bg-linen-200 text-ink-500 sm:[@media(min-height:32rem)]:grid"><Icon className="h-4 w-4" aria-hidden="true" /></span>
+              <span className="text-xl font-semibold tabular-nums text-ink-700 [overflow-wrap:anywhere] sm:[@media(min-height:32rem)]:text-2xl">
+                {usersQuery.isError ? "—" : activeRoleCounts?.[value] ?? "…"}
+              </span>
             </div>
-          ))}
-        </section>
-      ) : null}
-
-      {identityLinksQuery.isError && (
-        <Alert
-          variant="warning"
-          title={hasIdentitySnapshot ? "Work identity refresh failed" : "Work identities are unavailable"}
-          action={<Button size="sm" variant="secondary" onClick={() => void identityLinksQuery.refetch()} pending={identityLinksQuery.isFetching} pendingLabel="Retrying…">Retry</Button>}
-        >
-          {hasIdentitySnapshot
-            ? "The last verified mappings remain visible. Linking is available from that snapshot, and the service will still reject conflicts."
-            : "The roster remains available, but linking is disabled until existing provider mappings can be verified."}
-        </Alert>
-      )}
-
-      <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-linen-400 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 ref={activeHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold text-ink-700">Active roster</h2>
-            <p className="mt-1 text-xs text-ink-500">{usersQuery.isLoading ? "Loading roster…" : usersQuery.isError ? "Roster unavailable" : `${activeUsers.length} active loaded${usersQuery.hasNextPage ? "; more available" : ""}`}</p>
+            <p className="mt-0.5 text-xs font-semibold text-ink-700 [overflow-wrap:anywhere] sm:[@media(min-height:32rem)]:mt-3 sm:[@media(min-height:32rem)]:text-sm">{label}</p>
+            <p className="mt-1 hidden text-xs leading-5 text-ink-500 sm:[@media(min-height:32rem)]:block">{description}</p>
           </div>
-          <label className="relative block w-full sm:w-72">
-            <span className="sr-only">Search agents</span>
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-            <input className="input-base input-search w-full" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, role, or title" />
-          </label>
-        </div>
+        ))}
+      </section>
 
-        {notice?.section === "active" && <div className="p-4">{feedback}</div>}
-        {usersQuery.isLoading ? (
-          <div className="space-y-3 p-5" aria-label="Loading agents" aria-busy="true">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div>
-        ) : usersQuery.isError ? (
-          <ErrorState className="m-5" title="The roster could not be loaded" description="No access changes were made. Check the service connection and try again." onRetry={() => void usersQuery.refetch()} retrying={retrying} />
-        ) : activeUsers.length === 0 ? (
-          <EmptyState className="m-5" icon={<Users className="h-5 w-5" />} title={search ? "No agents match this search" : "No active agents"} description={search ? "Try a name, role, email address, or title." : "Add an agent to begin assigning operational work."} action={search ? <Button variant="secondary" onClick={() => setSearch("")}>Clear search</Button> : <Button onClick={() => setAccount("new")}>Add agent</Button>} />
-        ) : (
-          <>
-            <div className="grid gap-3 bg-linen-100/60 p-3 sm:grid-cols-2 xl:hidden">
-              {activeUsers.map(user => (
-                <DataListCard key={user.id} aria-label={user.name} className="flex flex-col gap-3">
-                  <AgentIdentity user={user} showTitle />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={roleVariant(user.role)} dot>{user.role}</Badge>
-                    <Badge>Tier {user.tier}</Badge>
-                    <span className="ml-auto text-xs font-medium tabular-nums text-ink-600">{user.impact_points.toLocaleString()} impact</span>
-                  </div>
-                  <div className="flex-1 border-t border-linen-300 pt-3">
-                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-500">Work identity</p>
-                    <WorkIdentity links={linksByUser.get(user.id) || []} state={identityState} />
-                  </div>
-                  {actionsFor(user)}
-                </DataListCard>
-              ))}
+      <div role="search" aria-label="Agent accounts" className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-4">
+        <SearchField
+          label="Search agents"
+          clearLabel="Clear agent search"
+          placeholder="Name, email, role or title"
+          value={search}
+          error={searchError}
+          onChange={(value) => {
+            setSearch(value);
+            if (!value.trim()) setDebouncedSearch("");
+          }}
+        />
+        {!searchError && (
+          <div aria-live="polite" aria-atomic="true" className="flex flex-wrap gap-2 text-xs font-medium text-ink-600 sm:w-72">
+            <RosterLink href="#active-roster" label="Active" count={rosterCount(activeUsers.length, usersQuery, searchPending)} />
+            <RosterLink href="#deactivated-accounts" label="Deactivated" count={rosterCount(inactiveUsers.length, inactiveUsersQuery, searchPending)} />
+          </div>
+        )}
+      </div>
+
+      {!searchError && (
+        <>
+          {!loadingActive && identityLinksQuery.isError && (
+            <Alert
+              variant="warning"
+              title={hasIdentitySnapshot ? "Work identity refresh failed" : "Work identities are unavailable"}
+              action={<Button size="sm" variant="secondary" onClick={() => void identityLinksQuery.refetch()} pending={identityLinksQuery.isFetching} pendingLabel="Retrying…">Retry</Button>}
+            >
+              {hasIdentitySnapshot
+                ? "The last verified mappings remain visible. Linking is available from that snapshot, and the service will still reject conflicts."
+                : "The roster remains available, but linking is disabled until existing provider mappings can be verified."}
+            </Alert>
+          )}
+
+          <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm">
+            <div className="border-b border-linen-400 p-4">
+              <h2 id="active-roster" ref={activeHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold text-ink-700">Active roster</h2>
             </div>
-            <DataTableViewport label="Active agent roster" className="hidden xl:block">
-              <DataTable>
-                <colgroup>
-                  <col className="w-[27%]" />
-                  <col className="w-32" />
-                  <col />
-                  <col className="w-32" />
-                  <col className="w-60" />
-                </colgroup>
-                <thead className="bg-linen-100 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
-                  <tr>
-                    <th className="px-5 py-3" scope="col">Agent</th>
-                    <th className="px-3 py-3" scope="col">Access</th>
-                    <th className="px-3 py-3" scope="col">Work identity</th>
-                    <th className="px-3 py-3 text-right" scope="col">Impact</th>
-                    <th className="px-4 py-3 text-right" scope="col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-linen-300">
+
+            {notice?.section === "active" && <div className="p-4">{feedback}</div>}
+            {loadingActive ? (
+              <div className="space-y-3 p-5" aria-label="Loading agents" aria-busy="true">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div>
+            ) : usersQuery.isError ? (
+              <ErrorState className="m-5" title="The roster could not be loaded" description="Check the connection and retry to see current agent access." onRetry={() => void usersQuery.refetch()} retrying={retrying} />
+            ) : activeUsers.length === 0 ? (
+              <EmptyState
+                className="m-4"
+                density="compact"
+                title={term ? "No active agents match this search" : "No active agents"}
+                description={term ? "Try another name, email, role or title." : "Add an agent to begin assigning operational work."}
+                action={!term && <Button onClick={() => setAccount("new")}>Add agent</Button>}
+              />
+            ) : (
+              <>
+                <div className="grid gap-3 bg-linen-100/60 p-3 sm:grid-cols-2 xl:hidden">
                   {activeUsers.map(user => (
-                    <tr key={user.id} className="transition-colors hover:bg-linen-100">
-                      <td className="px-5 py-4"><AgentIdentity user={user} showTitle /></td>
-                      <td className="px-3 py-4">
+                    <DataListCard key={user.id} aria-label={user.name} className="flex flex-col gap-3">
+                      <AgentIdentity user={user} showTitle />
+                      <div className="flex flex-wrap items-center gap-2">
                         <Badge variant={roleVariant(user.role)} dot>{user.role}</Badge>
-                        <span className="mt-1 block text-xs text-ink-500">Tier {user.tier}</span>
-                      </td>
-                      <td className="px-3 py-4"><WorkIdentity links={linksByUser.get(user.id) || []} state={identityState} /></td>
-                      <td className="px-3 py-4 text-right font-medium tabular-nums text-ink-700">{user.impact_points.toLocaleString()}</td>
-                      <td className="px-4 py-4">{actionsFor(user)}</td>
-                    </tr>
+                        <Badge>Tier {user.tier}</Badge>
+                        <span className="ml-auto text-xs font-medium tabular-nums text-ink-600">{user.impact_points.toLocaleString()} impact</span>
+                      </div>
+                      <div className="flex-1 border-t border-linen-300 pt-3">
+                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-500">Work identity</p>
+                        <WorkIdentity links={linksByUser.get(user.id) || []} state={identityState} />
+                      </div>
+                      {actionsFor(user)}
+                    </DataListCard>
                   ))}
-                </tbody>
-              </DataTable>
-            </DataTableViewport>
-            {usersQuery.hasNextPage && <div className="flex justify-center border-t border-linen-300 p-4"><Button variant="secondary" pending={usersQuery.isFetchingNextPage} pendingLabel="Loading…" onClick={() => void usersQuery.fetchNextPage()}>Load more active agents</Button></div>}
-          </>
-        )}
-      </section>
+                </div>
+                <DataTableViewport label="Active agent roster" className="hidden xl:block">
+                  <DataTable>
+                    <colgroup>
+                      <col className="w-[27%]" />
+                      <col className="w-32" />
+                      <col />
+                      <col className="w-32" />
+                      <col className="w-60" />
+                    </colgroup>
+                    <thead className="bg-linen-100 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+                      <tr>
+                        <th className="px-5 py-3" scope="col">Agent</th>
+                        <th className="px-3 py-3" scope="col">Access</th>
+                        <th className="px-3 py-3" scope="col">Work identity</th>
+                        <th className="px-3 py-3 text-right" scope="col">Impact</th>
+                        <th className="px-4 py-3 text-right" scope="col">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-linen-300">
+                      {activeUsers.map(user => (
+                        <tr key={user.id} className="transition-colors hover:bg-linen-100">
+                          <td className="px-5 py-4"><AgentIdentity user={user} showTitle /></td>
+                          <td className="px-3 py-4">
+                            <Badge variant={roleVariant(user.role)} dot>{user.role}</Badge>
+                            <span className="mt-1 block text-xs text-ink-500">Tier {user.tier}</span>
+                          </td>
+                          <td className="px-3 py-4"><WorkIdentity links={linksByUser.get(user.id) || []} state={identityState} /></td>
+                          <td className="px-3 py-4 text-right font-medium tabular-nums text-ink-700">{user.impact_points.toLocaleString()}</td>
+                          <td className="px-4 py-4">{actionsFor(user)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </DataTable>
+                </DataTableViewport>
+                {usersQuery.hasNextPage && <div className="flex justify-center border-t border-linen-300 p-4"><Button variant="secondary" pending={usersQuery.isFetchingNextPage} pendingLabel="Loading…" onClick={() => void usersQuery.fetchNextPage()}>Load more active agents</Button></div>}
+              </>
+            )}
+          </section>
 
-      <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm" aria-label="Deactivated accounts">
-        <div className="border-b border-linen-400 p-4">
-          <h2 ref={inactiveHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold text-ink-700">Deactivated accounts</h2>
-          <p className="mt-1 text-xs text-ink-500">{inactiveUsersQuery.isLoading ? "Loading deactivated accounts…" : inactiveUsersQuery.isError ? "Deactivated accounts unavailable" : `${inactiveUsers.length} deactivated loaded${inactiveUsersQuery.hasNextPage ? "; more available" : ""}. Reactivate to restore access. Purge permanently deletes the account and its data.`}</p>
-        </div>
-        {notice?.section === "inactive" && <div className="p-4">{feedback}</div>}
-        {inactiveUsersQuery.isLoading ? (
-          <div className="space-y-3 p-5" aria-label="Loading deactivated accounts" aria-busy="true"><Skeleton className="h-14 w-full" /></div>
-        ) : inactiveUsersQuery.isError ? (
-          <ErrorState className="m-5" title="Deactivated accounts could not be loaded" description="Active account management remains available. Try this directory again before reactivating or purging an account." onRetry={() => void inactiveUsersQuery.refetch()} retrying={inactiveUsersQuery.isFetching} />
-        ) : inactiveUsers.length === 0 ? (
-          <EmptyState className="m-5" icon={<Users className="h-5 w-5" />} title={search ? "No deactivated accounts match this search" : "No deactivated accounts"} description={search ? "Try another name, role, email address, or title." : "Accounts will appear here after their access is deactivated."} />
-        ) : (
-          <div className="divide-y divide-linen-300">
-            {inactiveUsers.map((user) => (
-              <div key={user.id} className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0 flex-1">
-                  <AgentIdentity user={user} />
-                  <div className="mt-2 flex flex-wrap gap-2 pl-12">
-                    <Badge variant="neutral">Deactivated</Badge>
-                    <Badge variant={roleVariant(user.role)}>{user.role}</Badge>
+          <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm" aria-label="Deactivated accounts">
+            <div className="border-b border-linen-400 p-4">
+              <h2 id="deactivated-accounts" ref={inactiveHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold text-ink-700">Deactivated accounts</h2>
+              <p className="mt-1 text-xs text-ink-500">Reactivate to restore access. Purge permanently deletes the account and its data.</p>
+            </div>
+            {notice?.section === "inactive" && <div className="p-4">{feedback}</div>}
+            {loadingInactive ? (
+              <div className="space-y-3 p-5" aria-label="Loading deactivated accounts" aria-busy="true"><Skeleton className="h-14 w-full" /></div>
+            ) : inactiveUsersQuery.isError ? (
+              <ErrorState className="m-5" title="Deactivated accounts could not be loaded" description="Check the connection and retry to see deactivated accounts." onRetry={() => void inactiveUsersQuery.refetch()} retrying={inactiveUsersQuery.isFetching} />
+            ) : inactiveUsers.length === 0 ? (
+              <EmptyState className="m-5" icon={<Users className="h-5 w-5" />} density="compact" title={term ? "No deactivated accounts match this search" : "No deactivated accounts"} description={term ? "Try another name, role, email address, or title." : "Accounts will appear here after their access is deactivated."} />
+            ) : (
+              <div className="divide-y divide-linen-300">
+                {inactiveUsers.map((user) => (
+                  <div key={user.id} className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <AgentIdentity user={user} />
+                      <div className="mt-2 flex flex-wrap gap-2 pl-12">
+                        <Badge variant="neutral">Deactivated</Badge>
+                        <Badge variant={roleVariant(user.role)}>{user.role}</Badge>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2 sm:justify-end">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="flex-auto sm:min-h-11 lg:min-h-9"
+                        aria-label={`Reactivate ${user.name} (${user.email || user.id})`}
+                        aria-haspopup="dialog"
+                        leadingIcon={<RefreshCw className="h-4 w-4" />}
+                        onClick={() => setAccessChange({ action: "reactivate", user })}
+                      >
+                        Reactivate
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="flex-auto text-rust-600 hover:bg-rust-400/10 hover:text-rust-600 sm:min-h-11 lg:min-h-9"
+                        aria-label={`Purge ${user.name} (${user.email || user.id})`}
+                        aria-haspopup="dialog"
+                        leadingIcon={<Trash2 className="h-4 w-4" />}
+                        onClick={() => setAccessChange({ action: "purge", user })}
+                      >
+                        Purge
+                      </Button>
+                    </div>
                   </div>
-                </div>
-                <div className="flex flex-wrap gap-2 sm:justify-end">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="flex-auto sm:min-h-11 lg:min-h-9"
-                    aria-label={`Reactivate ${user.name} (${user.email || user.id})`}
-                    aria-haspopup="dialog"
-                    leadingIcon={<RefreshCw className="h-4 w-4" />}
-                    onClick={() => setAccessChange({ action: "reactivate", user })}
-                  >
-                    Reactivate
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="flex-auto text-rust-600 hover:bg-rust-400/10 hover:text-rust-600 sm:min-h-11 lg:min-h-9"
-                    aria-label={`Purge ${user.name} (${user.email || user.id})`}
-                    aria-haspopup="dialog"
-                    leadingIcon={<Trash2 className="h-4 w-4" />}
-                    onClick={() => setAccessChange({ action: "purge", user })}
-                  >
-                    Purge
-                  </Button>
-                </div>
+                ))}
+                {inactiveUsersQuery.hasNextPage && <div className="flex justify-center p-4"><Button variant="secondary" pending={inactiveUsersQuery.isFetchingNextPage} pendingLabel="Loading…" onClick={() => void inactiveUsersQuery.fetchNextPage()}>Load more deactivated accounts</Button></div>}
               </div>
-            ))}
-            {inactiveUsersQuery.hasNextPage && <div className="flex justify-center p-4"><Button variant="secondary" pending={inactiveUsersQuery.isFetchingNextPage} pendingLabel="Loading…" onClick={() => void inactiveUsersQuery.fetchNextPage()}>Load more deactivated accounts</Button></div>}
-          </div>
-        )}
-      </section>
+            )}
+          </section>
+        </>
+      )}
 
       {account && (
         <UserFormDialog
@@ -361,6 +391,18 @@ export default function AgentsPage() {
         />
       )}
     </PageFrame>
+  );
+}
+
+function RosterLink({ href, label, count }: { href: string; label: string; count: string | null }) {
+  return (
+    <a href={href} className="inline-flex min-h-10 flex-auto flex-wrap items-center justify-center gap-1.5 rounded-lg border border-linen-400 bg-linen-50 px-2 hover:bg-linen-200">
+      {label}
+      <span className="font-semibold tabular-nums">
+        {count === null ? <><span aria-hidden="true">…</span><span className="sr-only">Loading</span></> : count}
+      </span>
+      <ArrowDown className="h-3.5 w-3.5 text-ink-400" aria-hidden="true" />
+    </a>
   );
 }
 
