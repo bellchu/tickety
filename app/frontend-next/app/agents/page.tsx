@@ -7,7 +7,8 @@ import { Alert, Badge, Button, ConfirmDialog, DataListCard, DataTable, DataTable
 import { api, APIError } from "@/lib/api";
 import { canAccessAdministration, isDemoContext } from "@/lib/auth";
 import { providerSelection } from "@/lib/agent-identity";
-import type { UserCreateInput, UserExternalIdentityLink, UserOut, UserUpdateInput } from "@/lib/types";
+import { accountChanges, accountDraft, type AccountSave } from "@/lib/agent-account";
+import type { UserExternalIdentityLink, UserOut } from "@/lib/types";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
 const ROLES = [
@@ -33,8 +34,7 @@ export default function AgentsPage() {
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const canManageUsers = canAccessAdministration(authQuery.data);
   const isDemoMode = isDemoContext(authQuery.data);
-  const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<UserOut | null>(null);
+  const [account, setAccount] = useState<UserOut | "new" | null>(null);
   const [deactivating, setDeactivating] = useState<UserOut | null>(null);
   const [purging, setPurging] = useState<UserOut | null>(null);
   const [linking, setLinking] = useState<UserOut | null>(null);
@@ -80,23 +80,6 @@ export default function AgentsPage() {
     enabled: canManageUsers,
   });
 
-  const createMutation = useMutation({
-    mutationFn: (payload: UserCreateInput) => api.createUser(payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["users"] });
-      void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
-      setFormOpen(false);
-      setNotice("Agent access created successfully.");
-    },
-  });
-  const updateMutation = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: UserUpdateInput }) => api.updateUser(id, payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["users"] });
-      setEditing(null);
-      setNotice("Agent profile updated.");
-    },
-  });
   const deactivateMutation = useMutation({
     mutationFn: (id: string) => api.deleteUser(id),
     onSuccess: () => {
@@ -179,7 +162,7 @@ export default function AgentsPage() {
 
   return (
     <PageFrame>
-      <PageHeader eyebrow="Team operations" icon={<Users className="h-4 w-4" />} title="Agents" description="Manage operational roles, access, and team capacity from one controlled roster." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => { createMutation.reset(); setFormOpen(true); }}>Add agent</Button>} />
+      <PageHeader eyebrow="Team operations" icon={<Users className="h-4 w-4" />} title="Agents" description="Manage operational roles, access, and team capacity from one controlled roster." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => setAccount("new")}>Add agent</Button>} />
 
       {notice && <Alert variant="success" title="Saved" action={<Button size="sm" variant="ghost" onClick={() => setNotice(null)}>Dismiss</Button>}>{notice}</Alert>}
 
@@ -232,11 +215,11 @@ export default function AgentsPage() {
         ) : usersQuery.isError ? (
           <ErrorState className="m-5" title="The roster could not be loaded" description="No access changes were made. Check the service connection and try again." onRetry={() => void usersQuery.refetch()} retrying={retrying} />
         ) : filteredUsers.length === 0 ? (
-          <EmptyState className="m-5" icon={<Users className="h-5 w-5" />} title={search ? "No agents match this search" : "No active agents"} description={search ? "Try a name, role, email address, or title." : "Add an agent to begin assigning operational work."} action={search ? <Button variant="secondary" onClick={() => setSearch("")}>Clear search</Button> : <Button onClick={() => setFormOpen(true)}>Add agent</Button>} />
+          <EmptyState className="m-5" icon={<Users className="h-5 w-5" />} title={search ? "No agents match this search" : "No active agents"} description={search ? "Try a name, role, email address, or title." : "Add an agent to begin assigning operational work."} action={search ? <Button variant="secondary" onClick={() => setSearch("")}>Clear search</Button> : <Button onClick={() => setAccount("new")}>Add agent</Button>} />
         ) : (
           <>
             <div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">
-              {filteredUsers.map((user) => <AgentCard key={user.id} user={user} links={linksByUser.get(user.id) || []} identityState={identityLinksUnavailable ? "unavailable" : identityLinksLoading ? "loading" : "ready"} onLink={() => { setIdentityMutation.reset(); setLinking(user); }} onEdit={() => { updateMutation.reset(); setEditing(user); }} onDeactivate={() => { deactivateMutation.reset(); setDeactivating(user); }} />)}
+              {filteredUsers.map((user) => <AgentCard key={user.id} user={user} links={linksByUser.get(user.id) || []} identityState={identityLinksUnavailable ? "unavailable" : identityLinksLoading ? "loading" : "ready"} onLink={() => { setIdentityMutation.reset(); setLinking(user); }} onEdit={() => setAccount(user)} onDeactivate={() => { deactivateMutation.reset(); setDeactivating(user); }} />)}
             </div>
             <DataTableViewport label="Active agent roster" className="hidden md:block">
               <DataTable className="min-w-[840px]">
@@ -252,7 +235,7 @@ export default function AgentsPage() {
                       <td className="px-4 py-4"><ListText text={user.title || "Not set"} lines={2} className="text-xs text-ink-500" /></td>
                       <td className="px-4 py-4"><WorkIdentity links={linksByUser.get(user.id) || []} state={identityLinksUnavailable ? "unavailable" : identityLinksLoading ? "loading" : "ready"} /></td>
                       <td className="px-4 py-4 text-right font-medium tabular-nums text-ink-700">{user.impact_points.toLocaleString()}</td>
-                      <td className="px-5 py-4"><div className="flex justify-end gap-1"><IconButton size="sm" disabled={!hasIdentitySnapshot} aria-label={`Link work identity for ${user.name}`} icon={<Link2 className="h-4 w-4" />} onClick={() => { setIdentityMutation.reset(); setLinking(user); }} /><IconButton size="sm" aria-label={`Edit ${user.name}`} icon={<UserCog className="h-4 w-4" />} onClick={() => { updateMutation.reset(); setEditing(user); }} /><IconButton size="sm" aria-label={`Deactivate ${user.name}`} icon={<Trash2 className="h-4 w-4" />} onClick={() => { deactivateMutation.reset(); setDeactivating(user); }} /></div></td>
+                      <td className="px-5 py-4"><div className="flex justify-end gap-1"><IconButton size="sm" disabled={!hasIdentitySnapshot} aria-label={`Link work identity for ${user.name}`} icon={<Link2 className="h-4 w-4" />} onClick={() => { setIdentityMutation.reset(); setLinking(user); }} /><IconButton size="sm" aria-label={`Edit ${user.name}`} icon={<UserCog className="h-4 w-4" />} onClick={() => setAccount(user)} /><IconButton size="sm" aria-label={`Deactivate ${user.name}`} icon={<Trash2 className="h-4 w-4" />} onClick={() => { deactivateMutation.reset(); setDeactivating(user); }} /></div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -293,7 +276,18 @@ export default function AgentsPage() {
         )}
       </section>
 
-      <UserFormDialog open={formOpen || Boolean(editing)} user={editing} demoMode={isDemoMode} onOpenChange={(open) => { if (!open) { setFormOpen(false); setEditing(null); createMutation.reset(); updateMutation.reset(); } }} onSubmit={(payload) => editing ? updateMutation.mutate({ id: editing.id, payload }) : createMutation.mutate(payload)} pending={createMutation.isPending || updateMutation.isPending} error={createMutation.error || updateMutation.error} />
+      {account && (
+        <UserFormDialog
+          key={account === "new" ? "create" : `edit-${account.id}`}
+          user={account === "new" ? null : account}
+          demoMode={isDemoMode}
+          onClose={() => setAccount(null)}
+          onSaved={(message) => {
+            setAccount(null);
+            setNotice(message);
+          }}
+        />
+      )}
       {linking && (
         <WorkIdentityDialog
           key={linking.id}
@@ -545,18 +539,103 @@ function WorkIdentityDialog({
   );
 }
 
-function UserFormDialog({ open, user, demoMode, onOpenChange, onSubmit, pending, error }: { open: boolean; user: UserOut | null; demoMode: boolean; onOpenChange: (open: boolean) => void; onSubmit: (payload: UserCreateInput) => void; pending: boolean; error: unknown }) {
-  const [name, setName] = useState(user?.name ?? "");
-  const [email, setEmail] = useState(user?.email ?? "");
-  const [title, setTitle] = useState(user?.title ?? "");
-  const [role, setRole] = useState(user?.role ?? "agent");
-  const [password, setPassword] = useState("");
-  const key = user?.id ?? "new";
+function UserFormDialog({ user, demoMode, onClose, onSaved }: {
+  user: UserOut | null;
+  demoMode: boolean;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const [draft, setDraft] = useState(() => accountDraft(user));
+  const [pending, setPending] = useState(false);
+  const { errors, save } = accountChanges(user, draft, demoMode);
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    gcTime: 0,
+    mutationFn: (request: AccountSave) => request.kind === "edit"
+      ? api.updateUser(request.id, request.payload)
+      : api.createUser(request.payload),
+    onError: () => setPending(false),
+    onSuccess: async (saved) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["users"] }),
+        queryClient.invalidateQueries({ queryKey: ["leaderboard"] }),
+      ]);
+      onSaved(user ? `Updated the profile for ${saved.name}.` : `Created agent access for ${saved.name}.`);
+    },
+  });
   const formId = "agent-user-form";
-  const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
-  return <Dialog key={key} open={open} onOpenChange={onOpenChange} title={user ? "Edit agent" : "Add agent"} description={user ? "Update this agent’s profile and access role." : "Create an operational account. Required fields are marked."} dismissible={!pending} closeOnBackdrop={!pending} footer={<><Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>Cancel</Button><Button type="submit" form={formId} pending={pending} pendingLabel={user ? "Saving…" : "Creating…"} disabled={!name.trim() || !email.trim()}>{user ? "Save changes" : "Create agent"}</Button></>}>
-    <form id={formId} className="space-y-4" onSubmit={(event) => { event.preventDefault(); onSubmit({ name: name.trim(), email: email.trim(), title: title.trim() || undefined, role, password: password || undefined }); }}>{errorMessage && <Alert variant="danger" title="Changes were not saved">{errorMessage}</Alert>}<Field label="Name" required><input className="input-base" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required /></Field><Field label="Email" required><input className="input-base" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></Field><Field label="Title"><input className="input-base" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Support engineer" /></Field><Field label="Role" required><select className="input-base" value={role} onChange={(event) => setRole(event.target.value)}>{ROLES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></Field>{(!user || !demoMode) && <Field label={user ? "New password" : "Password"} hint={user ? "Leave blank to keep the current password." : "Leave blank to let the service generate a password."}><input className="input-base" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /></Field>}{user && demoMode && <p className="rounded-lg border border-linen-400 bg-linen-100 px-3 py-2 text-xs leading-5 text-ink-500">Password changes are unavailable in demo mode. You can still update this account’s profile, role, and access status.</p>}</form>
-  </Dialog>;
+  const control = (field: keyof typeof draft) => ({
+    value: draft[field],
+    "aria-invalid": Boolean(errors[field]),
+    "aria-describedby": errors[field] ? `agent-${field}-error` : undefined,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+      if (mutation.isError) mutation.reset();
+      setDraft({ ...draft, [field]: event.target.value });
+    },
+  });
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => { if (!open && !pending) onClose(); }}
+      title={user ? `Edit ${user.name}` : "Add agent"}
+      description={user ? user.email || user.id : "Create an operational account. Required fields are marked."}
+      dismissible={!pending}
+      closeOnBackdrop={!pending}
+      footer={(
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
+          <Button type="submit" form={formId} pending={pending} pendingLabel={user ? "Saving…" : "Creating…"} disabled={!save}>
+            {user ? "Save changes" : "Create agent"}
+          </Button>
+        </>
+      )}
+    >
+      <form id={formId} aria-busy={pending} onSubmit={(event) => {
+        event.preventDefault();
+        if (!save || pending) return;
+        setPending(true);
+        mutation.mutate(save);
+      }}>
+        <fieldset disabled={pending} className="min-w-0 space-y-4">
+          <Field label="Name" required>
+            <input className="input-base" autoComplete="off" required {...control("name")} />
+            {errors.name && <FieldError field="name" message={errors.name} />}
+          </Field>
+          <Field label="Email" required>
+            <input className="input-base" type="email" autoComplete="off" required {...control("email")} />
+            {errors.email && <FieldError field="email" message={errors.email} />}
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Title">
+              <input className="input-base" placeholder="Support engineer" {...control("title")} />
+              {errors.title && <FieldError field="title" message={errors.title} />}
+            </Field>
+            <Field label="Role" required>
+              <select className="input-base" required {...control("role")}>
+                {ROLES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </Field>
+          </div>
+          {user && demoMode ? (
+            <p className="rounded-lg border border-linen-400 bg-linen-100 p-3 text-xs leading-5 text-ink-500">
+              Password changes are unavailable in demo mode.
+            </p>
+          ) : (
+            <Field label={user ? "New password" : "Password"} hint={user ? "Leave blank to keep the current password." : "Leave blank to generate a password."}>
+              <input className="input-base" type="password" autoComplete="new-password" {...control("password")} />
+              {errors.password && <FieldError field="password" message={errors.password} />}
+            </Field>
+          )}
+          {mutation.isError && <Alert variant="danger" title="Changes were not saved">{mutation.error.message}</Alert>}
+        </fieldset>
+      </form>
+    </Dialog>
+  );
+}
+
+function FieldError({ field, message }: { field: string; message: string }) {
+  return <span role="alert" id={`agent-${field}-error`} className="mt-1 block text-xs text-semantic-danger">{message}</span>;
 }
 
 function Field({ label, hint, required, children }: { label: string; hint?: string; required?: boolean; children: React.ReactNode }) {
