@@ -23,6 +23,23 @@ const SSO_PORTAL_KEYS = new Set([
 
 export type SettingsDraft = Record<string, string>;
 
+export const FRESHSERVICE_DEFAULT_SCOPES = "freshservice.tickets.view freshservice.tickets.conversations.view freshservice.agents.manage freshservice.requesters.view";
+
+export function withProviderDefaults(baseline: Partial<Settings>, draft: SettingsDraft): SettingsDraft {
+  if (draft.ITSM_PROVIDER !== "freshservice" || baseline.ITSM_PROVIDER === "freshservice") return draft;
+  const defaults: SettingsDraft = {
+    SYNC_INTERVAL_SECONDS: "60",
+    FRESHSERVICE_TICKET_INCLUDES: "stats,requester",
+    FRESHSERVICE_OAUTH_SCOPES: FRESHSERVICE_DEFAULT_SCOPES,
+    FRESHWORKS_ORG_DOMAIN: draft.FRESHSERVICE_DOMAIN ?? baseline.FRESHSERVICE_DOMAIN ?? "",
+  };
+  const next = { ...draft };
+  for (const [key, value] of Object.entries(defaults)) {
+    if (value && !baseline[key] && !Object.hasOwn(draft, key)) next[key] = value;
+  }
+  return next;
+}
+
 export const settingsSaveKey = ["save-settings"];
 
 export function pendingSettings(client: QueryClient) {

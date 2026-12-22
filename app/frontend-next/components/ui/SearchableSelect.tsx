@@ -12,6 +12,8 @@ interface Props {
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
+  invalid?: boolean;
+  descriptionId?: string;
 }
 
 function reveal(element: HTMLElement | null) {
@@ -25,6 +27,8 @@ export function SearchableSelect({
   onChange,
   placeholder = "Select or type a model…",
   disabled = false,
+  invalid,
+  descriptionId,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -37,6 +41,8 @@ export function SearchableSelect({
       <input
         type="text"
         id={id}
+        aria-invalid={invalid || undefined}
+        aria-describedby={descriptionId}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
@@ -100,6 +106,7 @@ export function SearchableSelect({
     >
       <button
         id={id}
+        aria-describedby={descriptionId}
         ref={triggerRef}
         type="button"
         aria-label={`Default Model, ${displayValue}`}

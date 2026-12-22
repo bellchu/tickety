@@ -6,13 +6,12 @@ import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, APIError } from "@/lib/api";
 import { directoryCount } from "@/lib/agent-search";
-import { editSettings, pendingSettings, remainingSettings, settingsPayload, settingsSaveKey, type SettingsDraft } from "@/lib/settings-draft";
+import { editSettings, FRESHSERVICE_DEFAULT_SCOPES, pendingSettings, withProviderDefaults, remainingSettings, settingsPayload, settingsSaveKey, type SettingsDraft } from "@/lib/settings-draft";
 import { SETTINGS_TABS, settingsKeyboardTab, settingsTabFromHash, type SettingsTabId } from "@/lib/settings-navigation";
 import { queryKeys } from "@/lib/query-keys";
 import { canAccessAdministration, canAccessProtectedIntelligence, isDemoAdministrationContext } from "@/lib/auth";
 import {
   Settings as SettingsType,
-  LlmProvider,
   TicketPriorityConfig,
   TicketStatusConfig,
   BuildInfo,
@@ -21,9 +20,11 @@ import { cn } from "@/lib/utils";
 import {
   Settings as SettingsIcon, RefreshCw, CheckCircle2,
   Users, Zap, Plus, Trash2, ShieldCheck, Activity,
-  Power, KeyRound, Link2, SlidersHorizontal,
+  Link2, SlidersHorizontal,
   Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
+import { MODEL_PROVIDERS, modelProviderId, switchModelProvider, validModelId, type ModelChoices } from "@/lib/model-options";
+import { ProviderChoices } from "@/components/settings/ProviderChoices";
 import { SecretField } from "@/components/settings/SecretField";
 import { SettingsSaveBar } from "@/components/settings/SettingsSaveBar";
 import { DirectorySearch } from "@/components/settings/DirectorySearch";
@@ -37,13 +38,15 @@ import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 const PROVIDER_OPTIONS = [
   { value: "jira", label: "Jira Cloud", description: "Read-only project sync" },
   { value: "freshservice", label: "Freshservice", description: "Read-only system of record" },
-];
+] as const;
 
-const PROVIDER_IDS = ["foundry", "custom"] as const;
+const AUTH_OPTIONS = [
+  { value: "api", label: "API key", description: "Fastest setup" },
+  { value: "oauth", label: "OAuth", description: "Use a Freshworks app" },
+] as const;
 
 type FreshserviceAuthMode = "api" | "oauth";
 type MaintenanceWindowUnit = "days" | "weeks";
-const FRESHSERVICE_DEFAULT_SCOPES = "freshservice.tickets.view freshservice.tickets.conversations.view freshservice.agents.manage freshservice.requesters.view";
 
 function normalizeDomain(value: string) {
   const trimmed = value.trim().replace(/\/+$/, "");
@@ -164,7 +167,9 @@ export default function SettingsPage() {
     ITSM_PROVIDER: data?.ITSM_PROVIDER || "freshservice",
   }), [data]);
   const [draft, setDraft] = useState<SettingsDraft>({});
-  const form = useMemo(() => ({ ...baselineForm, ...draft }), [baselineForm, draft]);
+  const effectiveDraft = useMemo(() => withProviderDefaults(baselineForm, draft), [baselineForm, draft]);
+  const form = useMemo(() => ({ ...baselineForm, ...effectiveDraft }), [baselineForm, effectiveDraft]);
+  const [modelChoices, setModelChoices] = useState<ModelChoices>({});
   const [authChoice, setFreshserviceAuthMode] = useState<FreshserviceAuthMode | null>(null);
   const hasOAuthApp = data?.FRESHSERVICE_OAUTH_CLIENT_ID__set || data?.FRESHSERVICE_OAUTH_CLIENT_SECRET__set;
   const hasOAuthCredentials = data?.FRESHSERVICE_OAUTH_ACCESS_TOKEN__set || (!data?.FRESHSERVICE_API_KEY__set && hasOAuthApp);
@@ -272,13 +277,9 @@ export default function SettingsPage() {
     applyEdits({ [key]: value });
   };
 
-  const activeProviderId = useMemo(() => {
-    const model = (form.DEFAULT_MODEL || "").trim();
-    if (model.startsWith("custom/")) return "custom";
-    return (catalog?.current_provider as string) || "foundry";
-  }, [catalog, form.DEFAULT_MODEL]);
-
-  const activeProvider: LlmProvider | undefined = catalog ? (catalog[activeProviderId] as LlmProvider) : undefined;
+  const activeProviderId = modelProviderId(form.DEFAULT_MODEL, modelChoices.selected ?? catalog?.current_provider);
+  const catalogEntry = catalog?.[activeProviderId];
+  const activeProvider = typeof catalogEntry === "string" ? undefined : catalogEntry;
   const itProvider = form.ITSM_PROVIDER === "jira" ? "jira" : "freshservice";
   const automationValue = (key: string) => {
     const value = form[key as keyof SettingsType] as string | undefined;
@@ -303,25 +304,16 @@ export default function SettingsPage() {
   const confluenceReady = ["CONFLUENCE_BASE_URL", "CONFLUENCE_EMAIL", "CONFLUENCE_SPACE_ID", "CONFLUENCE_API_TOKEN"].every(keyReady);
   const sendgridReady = keyReady("SENDGRID_API_KEY") && Boolean(form.SENDGRID_FROM_EMAIL?.trim());
   const isDirty = Object.entries(draft).some(([key, value]) => value !== baselineForm[key]);
-  const payload = settingsPayload(baselineForm, draft);
-  const canSave = Object.keys(payload).length > 0;
+  const payload = settingsPayload(baselineForm, effectiveDraft);
+  const invalidModel = draft.DEFAULT_MODEL !== undefined && !validModelId(draft.DEFAULT_MODEL);
+  const canSave = !invalidModel && Object.keys(payload).length > 0;
 
-  const handleProviderChange = (pid: string) => {
-    const prov = catalog ? (catalog[pid] as LlmProvider) : undefined;
-    if (!prov) return;
-    const firstModel = prov.models[0]?.id || (prov.model_hint ? prov.model_hint : "");
-    handleChange("DEFAULT_MODEL", firstModel);
-  };
-
-  const handleItsmProviderChange = (provider: string) => {
-    const changes: SettingsDraft = { ITSM_PROVIDER: provider };
-    if (provider === "freshservice") {
-      if (!form.SYNC_INTERVAL_SECONDS) changes.SYNC_INTERVAL_SECONDS = "60";
-      if (!form.FRESHSERVICE_TICKET_INCLUDES) changes.FRESHSERVICE_TICKET_INCLUDES = "stats,requester";
-      if (!form.FRESHSERVICE_OAUTH_SCOPES) changes.FRESHSERVICE_OAUTH_SCOPES = FRESHSERVICE_DEFAULT_SCOPES;
-      if (!form.FRESHWORKS_ORG_DOMAIN && form.FRESHSERVICE_DOMAIN) changes.FRESHWORKS_ORG_DOMAIN = form.FRESHSERVICE_DOMAIN;
-    }
-    applyEdits(changes);
+  const handleProviderChange = (id: (typeof MODEL_PROVIDERS)[number]) => {
+    const provider = catalog?.[id];
+    if (!provider || typeof provider === "string" || id === activeProviderId) return;
+    const next = switchModelProvider(modelChoices, activeProviderId, form.DEFAULT_MODEL ?? "", id, provider.models);
+    setModelChoices(next.choices);
+    handleChange("DEFAULT_MODEL", next.model);
   };
 
   const normalizeFreshserviceDomain = () => {
@@ -341,6 +333,7 @@ export default function SettingsPage() {
     if (pendingSettings(queryClient)) return;
     document.getElementById(`settings-tab-${activeTab}`)?.focus();
     setDraft({});
+    setModelChoices({});
     setFreshserviceAuthMode(null);
     resetChecks();
     mutation.reset();
@@ -517,40 +510,23 @@ export default function SettingsPage() {
         <SettingsTabPanel tab="ai">
         {/* ═══ LLM Configuration ═══ */}
         <SettingsSection id="settings-ai" title="LLM Configuration" subtitle="Use Microsoft Foundry or one simplified custom OpenAI-compatible API">
-          <Field label="Provider">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {PROVIDER_IDS.map((pid) => {
-                const provider = catalog ? (catalog[pid] as LlmProvider | undefined) : undefined;
-                const selected = activeProviderId === pid;
-                const requiredKeys = provider?.env_keys.filter((ek) => !ek.placeholder.toLowerCase().includes("optional")) ?? [];
-                const ready = Boolean(provider && requiredKeys.every((ek) => keyReady(ek.key)));
-                return (
-                  <button
-                    key={pid}
-                    type="button"
-                    onClick={() => handleProviderChange(pid)}
-                    disabled={productionOperationalSettingsReadOnly}
-                    className={cn(
-                      "min-h-[68px] rounded border px-3 py-2 text-left transition-colors",
-                      productionOperationalSettingsReadOnly && "cursor-not-allowed opacity-70",
-                      selected
-                        ? "border-clay-500 bg-clay-50 text-clay-700"
-                        : "border-linen-400 bg-linen-50 text-ink-600 hover:bg-linen-200"
-                    )}
-                  >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold">{provider?.label ?? pid}</span>
-                      {selected ? <ActivePill /> : ready ? <ReadyPill /> : <OffPill />}
-                    </span>
-                    <span className="mt-1 flex items-center gap-1.5 text-xs text-ink-400">
-                      <Power className="w-3 h-3" />
-                      {selected ? "On" : ready ? "Ready to switch on" : "Needs setup"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </Field>
+          <ProviderChoices
+            legend="AI provider"
+            value={activeProviderId}
+            onChange={handleProviderChange}
+            options={MODEL_PROVIDERS.map((id) => {
+              const entry = catalog?.[id];
+              const provider = typeof entry === "string" ? undefined : entry;
+              const required = provider?.env_keys.filter((key) => !key.placeholder.toLowerCase().includes("optional"));
+              const ready = required?.every((key) => keyReady(key.key));
+              return {
+                value: id,
+                label: provider?.label ?? (id === "foundry" ? "Microsoft Foundry" : "Custom AI API"),
+                description: !provider ? "Unavailable" : ready ? "Ready" : "Needs setup",
+                disabled: !provider || productionOperationalSettingsReadOnly,
+              };
+            })}
+          />
 
           <div className="space-y-1.5">
             <label htmlFor="default-model" className="block text-sm font-medium text-ink-600">
@@ -561,9 +537,16 @@ export default function SettingsPage() {
               value={form.DEFAULT_MODEL || ""}
               options={activeProvider?.models ?? []}
               onChange={(value) => handleChange("DEFAULT_MODEL", value)}
+              invalid={invalidModel}
+              descriptionId={invalidModel ? "default-model-hint" : undefined}
               placeholder={activeProvider?.model_hint || (activeProvider ? "Select or search for a model…" : "Model ID")}
               disabled={productionOperationalSettingsReadOnly}
             />
+            {invalidModel && (
+              <p id="default-model-hint" className="text-xs leading-5 text-rust-600">
+                Start with {activeProviderId}/ and add your model ID. Use up to 200 letters, numbers, dots, underscores, colons, slashes or hyphens.
+              </p>
+            )}
           </div>
 
           <div className="flex items-center justify-between">
@@ -584,7 +567,7 @@ export default function SettingsPage() {
             <SecretField
               key={ek.key}
               label={ek.label}
-              value={form[ek.key] as string}
+              value={String(form[ek.key] ?? "")}
               onChange={(value) => handleChange(ek.key, value)}
               placeholder={ek.placeholder}
               disabled={productionOperationalSettingsReadOnly}
@@ -668,33 +651,17 @@ export default function SettingsPage() {
         <SettingsTabPanel tab="integrations">
         {/* ═══ Ticketing Mode ═══ */}
         <SettingsSection id="settings-ticketing" title="Ticket source" subtitle="Tickety imports tickets for local analysis. All ticket changes stay in the source system.">
-          <Field label="Provider">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {PROVIDER_OPTIONS.map((provider) => {
-                const selected = itProvider === provider.value;
-                const ready = provider.value === "jira" ? jiraReady : freshserviceReady;
-                return (
-                  <button
-                    key={provider.value}
-                    type="button"
-                    onClick={() => handleItsmProviderChange(provider.value)}
-                    className={cn(
-                      "min-h-[64px] rounded border px-3 py-2 text-left transition-colors",
-                      selected
-                        ? "border-clay-500 bg-clay-50 text-clay-700"
-                        : "border-linen-400 bg-linen-50 text-ink-600 hover:bg-linen-200"
-                      )}
-                  >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold">{provider.label}</span>
-                      {selected ? <ActivePill /> : ready ? <ReadyPill /> : <OffPill />}
-                    </span>
-                    <span className="block text-xs text-ink-400 mt-0.5">{provider.description}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </Field>
+          <ProviderChoices
+            legend="Ticket provider"
+            value={itProvider}
+            onChange={(provider) => handleChange("ITSM_PROVIDER", provider)}
+            options={PROVIDER_OPTIONS.map((provider) => ({
+              ...provider,
+              description: (provider.value === "jira" ? jiraReady : freshserviceReady)
+                ? `${provider.description} · Ready`
+                : provider.description,
+            }))}
+          />
 
           {itProvider === "jira" && (
             <>
@@ -737,25 +704,12 @@ export default function SettingsPage() {
                 />
               </Field>
 
-              <div className="space-y-2">
-                <span className="text-sm font-medium text-ink-600">Authentication</span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <AuthChoice
-                    active={freshserviceAuthMode === "api"}
-                    icon={KeyRound}
-                    title="API Key"
-                    description="Fastest setup"
-                    onClick={() => setFreshserviceAuthMode("api")}
-                  />
-                  <AuthChoice
-                    active={freshserviceAuthMode === "oauth"}
-                    icon={ShieldCheck}
-                    title="OAuth"
-                    description="Use a Freshworks app"
-                    onClick={() => setFreshserviceAuthMode("oauth")}
-                  />
-                </div>
-              </div>
+              <ProviderChoices
+                legend="Authentication"
+                value={freshserviceAuthMode}
+                options={AUTH_OPTIONS}
+                onChange={setFreshserviceAuthMode}
+              />
 
               {freshserviceAuthMode === "api" ? (
                 <SecretField label="Freshservice API key" value={form.FRESHSERVICE_API_KEY} onChange={(v) => handleChange("FRESHSERVICE_API_KEY", v)} placeholder="Paste API key" disabled={productionOperationalSettingsReadOnly} />
@@ -1094,6 +1048,7 @@ export default function SettingsPage() {
         <SettingsSaveBar
           dirty={isDirty}
           canSave={canSave}
+          blockedReason={invalidModel ? "Enter a valid model ID in AI settings." : undefined}
           pending={mutation.isPending}
           saved={mutation.isSuccess}
           error={mutation.isError ? configErrorMessage(mutation.error, "Could not save changes.") : undefined}
@@ -1200,37 +1155,6 @@ function SetupStep({ label, done }: { label: string; done: boolean }) {
   );
 }
 
-function AuthChoice({
-  active,
-  icon: Icon,
-  title,
-  description,
-  onClick,
-}: {
-  active: boolean;
-  icon: React.ComponentType<{ className?: string }>;
-  title: string;
-  description: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "flex min-h-[58px] items-center gap-3 rounded border px-3 py-2 text-left transition-colors",
-        active ? "border-clay-500 bg-clay-50 text-clay-700" : "border-linen-400 bg-linen-50 text-ink-600 hover:bg-linen-200"
-      )}
-    >
-      <Icon className="w-4 h-4 shrink-0" />
-      <span className="min-w-0">
-        <span className="block text-sm font-semibold">{title}</span>
-        <span className="block text-xs text-ink-400">{description}</span>
-      </span>
-    </button>
-  );
-}
-
 function AdvancedPanel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <details className="rounded border border-linen-400 bg-linen-50">
@@ -1309,7 +1233,7 @@ function SettingsTabPanel({ tab, children }: { tab: SettingsTabId; children: Rea
       id={`settings-panel-${tab}`}
       role="tabpanel"
       aria-labelledby={`settings-tab-${tab}`}
-      className="scroll-mt-(--settings-offset) space-y-8 [&_:is(button,input,select,textarea,summary,a)]:scroll-mt-(--settings-offset) [&_:is(button,input,select,textarea,summary,a)]:scroll-mb-32 sm:[&_:is(button,input,select,textarea,summary,a)]:scroll-mb-24"
+      className="scroll-mt-(--settings-offset) space-y-8 [&_:is(button,input,select,textarea,summary,a)]:scroll-mt-(--settings-offset) [&_input[type=radio]]:scroll-mt-[calc(var(--settings-offset)+1.25rem)] [&_:is(button,input,select,textarea,summary,a)]:scroll-mb-32 sm:[&_:is(button,input,select,textarea,summary,a)]:scroll-mb-24"
     >
       {children}
     </div>
@@ -1351,14 +1275,6 @@ function ReadyPill() {
   return (
     <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-moss-500/30 bg-moss-500/10 px-2 py-0.5 text-[11px] font-semibold text-moss-600">
       <CheckCircle2 className="w-3 h-3" /> Ready
-    </span>
-  );
-}
-
-function ActivePill() {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-clay-500/30 bg-clay-500/10 px-2 py-0.5 text-[11px] font-semibold text-clay-700">
-      <CheckCircle2 className="w-3 h-3" /> On
     </span>
   );
 }

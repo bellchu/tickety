@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 interface SettingsSaveBarProps {
   dirty: boolean;
   canSave: boolean;
+  blockedReason?: string;
   pending: boolean;
   saved: boolean;
   error?: string;
@@ -13,7 +14,7 @@ interface SettingsSaveBarProps {
   onDismiss: () => void;
 }
 
-export function SettingsSaveBar({ dirty, canSave, pending, saved, error, onSave, onDismiss }: SettingsSaveBarProps) {
+export function SettingsSaveBar({ dirty, canSave, blockedReason, pending, saved, error, onSave, onDismiss }: SettingsSaveBarProps) {
   const restoreFocus = useRef(false);
   function focusResult(button: HTMLButtonElement | null) {
     if (!button || !restoreFocus.current) return;
@@ -28,7 +29,7 @@ export function SettingsSaveBar({ dirty, canSave, pending, saved, error, onSave,
     : complete
       ? "Changes saved"
       : !canSave
-        ? "Enter a replacement value or discard your changes."
+        ? blockedReason ?? "Enter a replacement value or discard your changes."
         : "Unsaved changes";
 
   return (

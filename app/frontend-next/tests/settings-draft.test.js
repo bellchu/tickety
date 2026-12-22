@@ -4,7 +4,7 @@ const { loadPureTs, loadComponentTs } = require("./helpers/load-pure-ts");
 const { descendants } = require("./helpers/react-tree");
 
 const { MutationObserver, QueryClient } = require("@tanstack/react-query");
-const { editSettings, pendingSettings, remainingSettings, settingsPayload, settingsSaveKey } = loadPureTs("settings-draft.ts");
+const { editSettings, withProviderDefaults, pendingSettings, remainingSettings, settingsPayload, settingsSaveKey } = loadPureTs("settings-draft.ts");
 const { SettingsSaveBar } = loadComponentTs("settings/SettingsSaveBar.tsx", {
   react: { useRef: current => ({ current }) },
   "@/lib/utils": { cn: (...classes) => classes.join(" ") },
@@ -106,4 +106,37 @@ test("a synchronous revert sees the outgoing values before the pending render", 
   await request;
   assert.equal(pendingSettings(client), undefined);
   client.clear();
+});
+
+test("a blocked save points to the invalid AI setting and keeps discard available", () => {
+  const blockedReason = "Enter a valid model ID in AI settings.";
+  const bar = SettingsSaveBar({ dirty: true, canSave: false, blockedReason });
+  assert.ok(descendants(bar, "p")[0].props.children.includes(blockedReason));
+  const [discard, save] = descendants(bar, "button");
+  assert.ok(!discard.props.disabled);
+  assert.equal(save.props.disabled, true);
+});
+
+test("a ticket provider round trip removes suggested defaults but keeps explicit edits", () => {
+  const baseline = { ITSM_PROVIDER: "jira", FRESHSERVICE_DOMAIN: "desk.example.test", SYNC_INTERVAL_SECONDS: "600" };
+  const email = { SENDGRID_REPLY_TO_EMAIL: "reply@example.test" };
+  const selected = editSettings(baseline, email, { ITSM_PROVIDER: "freshservice" });
+  const proposed = withProviderDefaults(baseline, selected);
+  assert.equal(proposed.FRESHWORKS_ORG_DOMAIN, baseline.FRESHSERVICE_DOMAIN);
+  assert.equal(proposed.SYNC_INTERVAL_SECONDS, undefined);
+  assert.ok(proposed.FRESHSERVICE_OAUTH_SCOPES);
+  assert.equal(proposed.FRESHSERVICE_TICKET_INCLUDES, "stats,requester");
+  const back = editSettings(baseline, selected, { ITSM_PROVIDER: "jira" });
+  assert.deepEqual(settingsPayload(baseline, withProviderDefaults(baseline, back)), email);
+  for (const value of ["stats", "stats,requester"]) {
+    const explicit = editSettings(baseline, selected, { FRESHSERVICE_TICKET_INCLUDES: value });
+    const away = editSettings(baseline, explicit, { ITSM_PROVIDER: "jira" });
+    assert.deepEqual(withProviderDefaults(baseline, away), { ...email, FRESHSERVICE_TICKET_INCLUDES: value });
+    const pending = settingsPayload(baseline, proposed);
+    const reverted = editSettings(baseline, explicit, { ITSM_PROVIDER: "jira" }, pending);
+    assert.deepEqual(remainingSettings(reverted, pending), {
+      ITSM_PROVIDER: "jira",
+      ...(value === "stats" ? { FRESHSERVICE_TICKET_INCLUDES: value } : {}),
+    });
+  }
 });
