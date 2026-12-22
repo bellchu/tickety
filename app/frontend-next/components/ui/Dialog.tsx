@@ -2,24 +2,13 @@
 
 import {
   type ReactNode,
-  useEffect,
+  useCallback,
   useId,
   useRef,
-  useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button, IconButton } from "./Button";
 import { cn } from "@/lib/utils";
-
-const focusableSelector = [
-  "a[href]",
-  "button:not([disabled])",
-  "textarea:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "[tabindex]:not([tabindex='-1'])",
-].join(",");
 
 export interface DialogProps {
   open: boolean;
@@ -50,124 +39,74 @@ export function Dialog({
   role = "dialog",
   className,
 }: DialogProps) {
-  const [mounted, setMounted] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
-  const onOpenChangeRef = useRef(onOpenChange);
   const titleId = useId();
   const descriptionId = useId();
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const showDialog = useCallback((element: HTMLDialogElement | null) => {
+    if (!element) return;
+    element.showModal();
+    (initialFocusRef?.current ?? closeButtonRef.current)?.focus();
+    return () => element.close();
+  }, [initialFocusRef]);
 
-  useEffect(() => setMounted(true), []);
-  useEffect(() => {
-    onOpenChangeRef.current = onOpenChange;
-  }, [onOpenChange]);
+  if (!open) return null;
 
-  useEffect(() => {
-    if (!open) return;
-
-    returnFocusRef.current = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const focusTimer = window.setTimeout(() => {
-      const target = initialFocusRef?.current
-        ?? panelRef.current?.querySelector<HTMLElement>(focusableSelector)
-        ?? panelRef.current;
-      target?.focus();
-    }, 0);
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && dismissible) {
+  return (
+    <dialog
+      ref={showDialog}
+      role={role}
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none items-center justify-center overflow-hidden border-0 bg-transparent p-3 text-inherit open:flex backdrop:bg-[var(--color-overlay)] backdrop:backdrop-blur-[2px] sm:p-6"
+      onCancel={(event) => {
         event.preventDefault();
-        onOpenChangeRef.current(false);
-        return;
-      }
-
-      if (event.key !== "Tab" || !panelRef.current) return;
-      const focusable = Array.from(
-        panelRef.current.querySelectorAll<HTMLElement>(focusableSelector)
-      ).filter((element) => !element.hidden && element.getAttribute("aria-hidden") !== "true");
-
-      if (focusable.length === 0) {
+        if (dismissible) onOpenChange(false);
+      }}
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget || event.button !== 0) return;
         event.preventDefault();
-        panelRef.current.focus();
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      returnFocusRef.current?.focus();
-    };
-  }, [dismissible, initialFocusRef, open]);
-
-  if (!mounted || !open) return null;
-
-  return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
+        if (dismissible && closeOnBackdrop) onOpenChange(false);
+      }}
+    >
       <div
-        className="absolute inset-0 bg-[var(--color-overlay)] backdrop-blur-[2px]"
-        onMouseDown={(event) => {
-          if (dismissible && closeOnBackdrop && event.target === event.currentTarget) onOpenChange(false);
-        }}
-        aria-hidden="true"
-      />
-      <div
-        ref={panelRef}
-        role={role}
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={description ? descriptionId : undefined}
-        tabIndex={-1}
         className={cn(
-          "relative z-10 flex max-h-[min(90vh,44rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-linen-400 bg-linen-50",
-          "shadow-[var(--shadow-raised)] animate-fade-in focus:outline-none",
+          "max-h-full w-full max-w-lg flex-col overflow-y-auto sm:[@media(min-height:36rem)]:flex overscroll-contain rounded-2xl border border-linen-400 bg-linen-50 shadow-[var(--shadow-raised)] animate-fade-in",
           className
         )}
       >
-        <div className="flex items-start gap-4 border-b border-linen-400 px-5 py-4 sm:px-6">
-          <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="break-words text-base font-semibold tracking-[-0.01em] text-ink-700 [overflow-wrap:anywhere]">
-              {title}
-            </h2>
-            {description && (
-              <div id={descriptionId} className="mt-1 break-words text-sm leading-5 text-ink-500 [overflow-wrap:anywhere]">
-                {description}
-              </div>
+        <div className="sm:[@media(min-height:36rem)]:overflow-y-auto">
+          <div className="flex items-start gap-2 border-b border-linen-400 p-4 sm:gap-4 sm:px-6">
+            <div className="min-w-0 flex-1">
+              <h2 id={titleId} className="break-words text-base font-semibold tracking-[-0.01em] text-ink-700 [overflow-wrap:anywhere]">
+                {title}
+              </h2>
+              {description && (
+                <div id={descriptionId} className="mt-1 break-words text-sm leading-5 text-ink-500 [overflow-wrap:anywhere]">
+                  {description}
+                </div>
+              )}
+            </div>
+            {dismissible && (
+              <IconButton
+                ref={closeButtonRef}
+                icon={<X className="h-4 w-4" />}
+                aria-label={closeLabel}
+                size="sm"
+                onClick={() => onOpenChange(false)}
+                className="-mr-1 -mt-1"
+              />
             )}
           </div>
-          {dismissible && (
-            <IconButton
-              icon={<X className="h-4 w-4" />}
-              aria-label={closeLabel}
-              size="sm"
-              onClick={() => onOpenChange(false)}
-              className="-mr-1 -mt-1"
-            />
-          )}
+          {children && <div className="p-4 sm:px-6 sm:py-5">{children}</div>}
         </div>
-        {children && <div className="min-h-0 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>}
         {footer && (
-          <div className="flex flex-col-reverse gap-2 border-t border-linen-400 bg-linen-100 px-5 py-4 [&>*]:w-full sm:flex-row sm:justify-end sm:px-6 sm:[&>*]:w-auto">
+          <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-linen-400 bg-linen-100 p-4 [&>*]:w-full xs:flex-row xs:flex-wrap xs:justify-end xs:[&>*]:w-auto sm:px-6">
             {footer}
           </div>
         )}
       </div>
-    </div>,
-    document.body
+    </dialog>
   );
 }
 

@@ -127,7 +127,7 @@ body {
   line-height: 1.5;
 }
 
-body:has(#app-navigation:modal) {
+body:has(dialog:modal) {
   overflow: hidden;
 }
 
