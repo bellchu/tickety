@@ -158,3 +158,19 @@ test("confirmation can return focus to a stable element when its trigger is remo
     assert.deepEqual(actions, redirect ? ["close", "focus"] : ["close"]);
   }
 });
+
+test("failed confirmation recovers lost focus on Cancel without stealing an existing focus", () => {
+  const { ConfirmDialog } = loadDialog(() => ["failed", () => {}]);
+  const open = ConfirmDialog({ open: true });
+  const dialog = open.type(open.props);
+  const actions = [];
+  dialog.props.initialFocusRef.current = { focus: () => actions.push("cancel") };
+  const alert = descendants(dialog.props.description, "span")[0];
+  const node = { ownerDocument: { body: {}, activeElement: {} } };
+  alert.props.ref(node);
+  assert.deepEqual(actions, []);
+  node.ownerDocument.activeElement = node.ownerDocument.body;
+  alert.props.ref(null);
+  alert.props.ref(node);
+  assert.deepEqual(actions, ["cancel"]);
+});

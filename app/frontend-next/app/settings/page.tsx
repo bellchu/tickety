@@ -8,7 +8,6 @@ import { api, APIError } from "@/lib/api";
 import { directoryCount } from "@/lib/agent-search";
 import { editSettings, FRESHSERVICE_DEFAULT_SCOPES, pendingSettings, withProviderDefaults, remainingSettings, settingsPayload, settingsSaveKey, type SettingsDraft } from "@/lib/settings-draft";
 import { SETTINGS_TABS, settingsKeyboardTab, settingsTabFromHash, type SettingsTabId } from "@/lib/settings-navigation";
-import { queryKeys } from "@/lib/query-keys";
 import { canAccessAdministration, canAccessProtectedIntelligence, isDemoAdministrationContext } from "@/lib/auth";
 import {
   Settings as SettingsType,
@@ -24,6 +23,7 @@ import {
   Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
 import { MODEL_PROVIDERS, modelProviderId, switchModelProvider, validModelId, type ModelChoices } from "@/lib/model-options";
+import { CategorySettings } from "@/components/settings/CategorySettings";
 import { NotificationSettings } from "@/components/settings/NotificationSettings";
 import { ProviderChoices } from "@/components/settings/ProviderChoices";
 import { SecretField } from "@/components/settings/SecretField";
@@ -67,16 +67,6 @@ function isAuthError(error: unknown) {
 function isForbiddenError(error: unknown) {
   return error instanceof APIError && error.status === 403;
 }
-
-const CATEGORY_COLORS = [
-  { value: "slate", label: "Slate", className: "bg-linen-500" },
-  { value: "blue", label: "Blue", className: "bg-blue-400" },
-  { value: "emerald", label: "Emerald", className: "bg-emerald-400" },
-  { value: "amber", label: "Amber", className: "bg-amber-400" },
-  { value: "violet", label: "Violet", className: "bg-violet-400" },
-  { value: "cyan", label: "Cyan", className: "bg-cyan-400" },
-  { value: "red", label: "Red", className: "bg-rust-400" },
-];
 
 const CONFIG_COLORS = [
   { value: "slate", label: "Slate", className: "bg-linen-500" },
@@ -827,8 +817,9 @@ export default function SettingsPage() {
 
         {activeTab === "workspace" && (
         <SettingsTabPanel tab="workspace">
-        {/* ═══ Category Management ═══ */}
-        <CategorySection />
+        <SettingsSection id="settings-categories" title="Ticket Categories" subtitle="Manage the categories available for ticket classification and filtering.">
+          <CategorySettings />
+        </SettingsSection>
 
         {/* ═══ Organization / Branding ═══ */}
         <SettingsSection id="settings-workspace" title="Organization" subtitle="Customize the workspace name and branding shown across Tickety OPS Tower">
@@ -1329,79 +1320,6 @@ function MaintenanceButton({ label, description, icon: Icon, mutation, loadingTe
         </button>
       </div>
     </div>
-  );
-}
-
-// ═══ Category Management Section ════════════════════════════
-
-function CategorySection() {
-  const queryClient = useQueryClient();
-  const { data: categories, isLoading } = useQuery({ queryKey: queryKeys.ticketCategories, queryFn: api.getCategories });
-  const [showForm, setShowForm] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newDesc, setNewDesc] = useState("");
-  const [newColor, setNewColor] = useState("slate");
-
-  const createMut = useMutation({
-    mutationFn: () => api.createCategory(newName, newDesc, newColor),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.ticketCategories });
-      setNewName(""); setNewDesc(""); setNewColor("slate"); setShowForm(false);
-    },
-  });
-
-  const deleteMut = useMutation({
-    mutationFn: api.deleteCategory,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.ticketCategories }),
-  });
-
-  return (
-    <SettingsSection title="Ticket Categories" subtitle="Manage the categories available for ticket classification">
-      {isLoading ? (
-        <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-full" />)}</div>
-      ) : (
-        <div className="space-y-2">
-          {(categories || []).map((cat) => (
-            <div key={cat.id} className="flex items-center justify-between rounded border border-linen-400 px-3 py-2">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", CATEGORY_COLORS.find(c => c.value === cat.color)?.className || "bg-linen-500")} />
-                <div className="min-w-0">
-                  <span className="text-sm font-medium text-ink-700">{cat.name}</span>
-                  {cat.description && <span className="text-xs text-ink-400 ml-2">{cat.description}</span>}
-                </div>
-              </div>
-              <button type="button" onClick={() => deleteMut.mutate(cat.id)} className="shrink-0 p-1.5 rounded text-ink-400 hover:text-rust-500 hover:bg-rust-400/10">
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-
-          {showForm ? (
-            <div className="rounded border border-linen-400 p-4 space-y-3 bg-linen-200">
-              <input type="text" placeholder="Category name" value={newName} onChange={(e) => setNewName(e.target.value)} className="input-base" />
-              <input type="text" placeholder="Description (optional)" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} className="input-base" />
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-ink-500">Color:</span>
-                {CATEGORY_COLORS.map(c => (
-                  <button key={c.value} type="button" onClick={() => setNewColor(c.value)} className={cn("w-5 h-5 rounded-full border-2", c.className, newColor === c.value ? "border-ink-700" : "border-transparent")} title={c.label} />
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => createMut.mutate()} disabled={!newName.trim() || createMut.isPending} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-clay-500 text-linen-50 text-xs font-medium hover:bg-clay-600 disabled:opacity-50">
-                  {createMut.isPending ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
-                  Create
-                </button>
-                <button type="button" onClick={() => setShowForm(false)} className="px-3 py-1.5 rounded text-xs text-ink-500 hover:bg-linen-300">Cancel</button>
-              </div>
-            </div>
-          ) : (
-            <button type="button" onClick={() => setShowForm(true)} className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-600 hover:text-ink-700">
-              <Plus className="w-3.5 h-3.5" /> Add Category
-            </button>
-          )}
-        </div>
-      )}
-    </SettingsSection>
   );
 }
 

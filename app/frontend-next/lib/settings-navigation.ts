@@ -12,6 +12,7 @@ export type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
 const SECTION_TABS: Record<string, SettingsTabId> = {
   "settings-automation": "ai",
   "settings-ai-maintenance": "ai",
+  "settings-categories": "workspace",
   "settings-notifications": "workspace",
   "settings-directory": "integrations",
   "settings-system": "ai",

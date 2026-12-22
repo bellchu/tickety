@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.backend import main
-from app.backend.database import Base, NotificationConfigRecord, TicketPriorityConfigRecord, UserRecord, get_db
+from app.backend.database import Base, NotificationConfigRecord, TicketPriorityConfigRecord, TicketRecord, UserRecord, get_db
 
 
 class TicketConfigApiTests(unittest.TestCase):
@@ -88,6 +88,24 @@ class TicketConfigApiTests(unittest.TestCase):
         self.assertEqual(self.client.patch(path, json={"enabled": False}).status_code, 403)
         self.current_role = "admin"
         self.assertEqual(self.client.get("/config/notifications").json(), [saved.json()])
+
+    def test_removing_a_category_preserves_ticket_history_and_filtering(self):
+        name = "📨" * 100
+        category = {"name": name, "description": "Delivery", "color": "blue"}
+        response = self.client.post("/categories", json=category)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(self.client.post("/categories", json=category).status_code, 409)
+        with self.session_factory() as db:
+            db.add(TicketRecord(id="mail-1", subject="Delivery", category=name))
+            db.commit()
+        path = f"/categories/{response.json()['id']}"
+        self.assertEqual(self.client.delete(path).status_code, 200)
+        self.assertEqual(self.client.delete(path).status_code, 404)
+        self.assertEqual(self.client.get("/categories").json(), [])
+        filtered = self.client.get("/tickets", params={"category": name})
+        self.assertEqual(filtered.status_code, 200, filtered.text)
+        self.assertEqual([ticket["id"] for ticket in filtered.json()], ["mail-1"])
+        self.assertEqual(self.client.get("/tickets", params={"category": name + "a"}).status_code, 422)
 
     def test_status_input_is_normalized_and_lifecycle_is_consistent(self):
         created = self.client.post(

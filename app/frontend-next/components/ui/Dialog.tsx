@@ -181,7 +181,11 @@ function OpenConfirmation({
         <>
           {description}
           {status === "failed" && (
-            <span role="alert" className="mt-3 block rounded-lg bg-[var(--color-danger-soft)] p-3 text-semantic-danger">
+            <span
+              role="alert"
+              ref={node => { if (node && node.ownerDocument.activeElement === node.ownerDocument.body) cancelRef.current?.focus(); }}
+              className="mt-3 block rounded-lg bg-[var(--color-danger-soft)] p-3 text-semantic-danger"
+            >
               {failureMessage}
             </span>
           )}
