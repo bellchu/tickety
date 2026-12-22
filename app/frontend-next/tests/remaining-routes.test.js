@@ -13,8 +13,8 @@ test("agent routes expose trustworthy loading, identity, and account recovery st
   assert.match(route, /aria-busy="true" aria-label="Loading agent workspace"/);
   assert.match(roster, /const hasIdentitySnapshot = identityLinksQuery\.data !== undefined/);
   assert.match(roster, /disabled=\{!hasIdentitySnapshot\}/);
-  assert.match(roster, /is_active: true/);
-  assert.match(roster, />Reactivate<\/Button>/);
+  assert.match(roster, /aria-label=\{`Reactivate \$\{user.name\}/);
+  assert.match(roster, /aria-label=\{`Purge \$\{user.name\}/);
   assert.match(roster, /type="submit" form=\{formId\}/);
   assert.match(roster, /<form id=\{formId\}/);
   assert.match(roster, /setDirectorySearch\(directorySearchInput\.trim\(\)\), 300/);

@@ -9,6 +9,7 @@ import { canAccessAdministration, isDemoContext } from "@/lib/auth";
 import { providerSelection } from "@/lib/agent-identity";
 import { accountChanges, accountDraft, type AccountSave } from "@/lib/agent-account";
 import type { UserExternalIdentityLink, UserOut } from "@/lib/types";
+import { AgentAccessDialog, type AgentAccessChange } from "@/components/admin/AgentAccessDialog";
 import { AgentActions } from "@/components/admin/AgentActions";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
@@ -36,12 +37,13 @@ export default function AgentsPage() {
   const canManageUsers = canAccessAdministration(authQuery.data);
   const isDemoMode = isDemoContext(authQuery.data);
   const [account, setAccount] = useState<UserOut | "new" | null>(null);
-  const [deactivating, setDeactivating] = useState<UserOut | null>(null);
-  const [purging, setPurging] = useState<UserOut | null>(null);
+  const [accessChange, setAccessChange] = useState<AgentAccessChange | null>(null);
+  const activeHeading = useRef<HTMLHeadingElement>(null);
+  const inactiveHeading = useRef<HTMLHeadingElement>(null);
   const [linking, setLinking] = useState<UserOut | null>(null);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ message: string; section?: "active" | "inactive" } | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(
@@ -81,38 +83,12 @@ export default function AgentsPage() {
     enabled: canManageUsers,
   });
 
-  const deactivateMutation = useMutation({
-    mutationFn: (id: string) => api.deleteUser(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["users"] });
-      void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
-      setDeactivating(null);
-      setNotice("Agent access deactivated.");
-    },
-  });
-  const reactivateMutation = useMutation({
-    mutationFn: (id: string) => api.updateUser(id, { is_active: true }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["users"] });
-      void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
-      setNotice("Agent access reactivated.");
-    },
-  });
-  const purgeMutation = useMutation({
-    mutationFn: (id: string) => api.purgeUser(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["users"] });
-      void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
-      setPurging(null);
-      setNotice("Deactivated account permanently purged.");
-    },
-  });
   const setIdentityMutation = useMutation({
     mutationFn: ({ userId, externalUserId }: { userId: string; externalUserId: string }) => api.setAgentIdentityLink(userId, externalUserId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] });
       setLinking(null);
-      setNotice("Provider work identity linked. Personal and team inboxes will use provider-authoritative assignment.");
+      setNotice({ message: "Provider work identity linked. Personal and team inboxes will use provider-authoritative assignment." });
     },
   });
 
@@ -154,8 +130,14 @@ export default function AgentsPage() {
       disabled={!hasIdentitySnapshot}
       onLink={() => { setIdentityMutation.reset(); setLinking(user); }}
       onEdit={() => setAccount(user)}
-      onDeactivate={() => { deactivateMutation.reset(); setDeactivating(user); }}
+      onDeactivate={() => setAccessChange({ action: "deactivate", user })}
     />
+  );
+
+  const feedback = notice && (
+    <Alert variant="success" title="Saved" action={<Button size="sm" variant="ghost" onClick={() => setNotice(null)}>Dismiss</Button>}>
+      {notice.message}
+    </Alert>
   );
 
   if (authQuery.isLoading) {
@@ -174,7 +156,7 @@ export default function AgentsPage() {
     <PageFrame>
       <PageHeader eyebrow="Team operations" icon={<Users className="h-4 w-4" />} title="Agents" description="Manage operational roles, access, and team capacity from one controlled roster." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => setAccount("new")}>Add agent</Button>} />
 
-      {notice && <Alert variant="success" title="Saved" action={<Button size="sm" variant="ghost" onClick={() => setNotice(null)}>Dismiss</Button>}>{notice}</Alert>}
+      {!notice?.section && feedback}
 
       {usersQuery.isLoading ? (
         <section aria-label="Loading role coverage" aria-busy="true" className="grid gap-3 sm:grid-cols-3">
@@ -210,7 +192,7 @@ export default function AgentsPage() {
       <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm">
         <div className="flex flex-col gap-3 border-b border-linen-400 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-ink-700">Active roster</h2>
+            <h2 ref={activeHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold text-ink-700">Active roster</h2>
             <p className="mt-1 text-xs text-ink-500">{usersQuery.isLoading ? "Loading roster…" : usersQuery.isError ? "Roster unavailable" : `${activeUsers.length} active loaded${usersQuery.hasNextPage ? "; more available" : ""}`}</p>
           </div>
           <label className="relative block w-full sm:w-72">
@@ -220,6 +202,7 @@ export default function AgentsPage() {
           </label>
         </div>
 
+        {notice?.section === "active" && <div className="p-4">{feedback}</div>}
         {usersQuery.isLoading ? (
           <div className="space-y-3 p-5" aria-label="Loading agents" aria-busy="true">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div>
         ) : usersQuery.isError ? (
@@ -286,9 +269,10 @@ export default function AgentsPage() {
 
       <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm" aria-label="Deactivated accounts">
         <div className="border-b border-linen-400 p-4">
-          <h2 className="text-sm font-semibold text-ink-700">Deactivated accounts</h2>
-          <p className="mt-1 text-xs text-ink-500">{inactiveUsersQuery.isLoading ? "Loading deactivated accounts…" : inactiveUsersQuery.isError ? "Deactivated accounts unavailable" : `${inactiveUsers.length} deactivated loaded${inactiveUsersQuery.hasNextPage ? "; more available" : ""}. Reactivate an account to restore access; purging permanently removes its authentication data.`}</p>
+          <h2 ref={inactiveHeading} tabIndex={-1} className="scroll-mt-24 text-sm font-semibold text-ink-700">Deactivated accounts</h2>
+          <p className="mt-1 text-xs text-ink-500">{inactiveUsersQuery.isLoading ? "Loading deactivated accounts…" : inactiveUsersQuery.isError ? "Deactivated accounts unavailable" : `${inactiveUsers.length} deactivated loaded${inactiveUsersQuery.hasNextPage ? "; more available" : ""}. Reactivate to restore access. Purge permanently deletes the account and its data.`}</p>
         </div>
+        {notice?.section === "inactive" && <div className="p-4">{feedback}</div>}
         {inactiveUsersQuery.isLoading ? (
           <div className="space-y-3 p-5" aria-label="Loading deactivated accounts" aria-busy="true"><Skeleton className="h-14 w-full" /></div>
         ) : inactiveUsersQuery.isError ? (
@@ -297,15 +281,38 @@ export default function AgentsPage() {
           <EmptyState className="m-5" icon={<Users className="h-5 w-5" />} title={search ? "No deactivated accounts match this search" : "No deactivated accounts"} description={search ? "Try another name, role, email address, or title." : "Accounts will appear here after their access is deactivated."} />
         ) : (
           <div className="divide-y divide-linen-300">
-            {reactivateMutation.isError && <Alert className="m-4" variant="danger" title="Reactivation failed">{reactivateMutation.error instanceof Error ? reactivateMutation.error.message : "Please try again."}</Alert>}
             {inactiveUsers.map((user) => (
               <div key={user.id} className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0 flex-1 opacity-75"><AgentIdentity user={user} /></div>
-                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                  <Badge variant="neutral">Deactivated</Badge>
-                  <Badge variant={roleVariant(user.role)}>{user.role}</Badge>
-                  <Button size="sm" variant="secondary" disabled={reactivateMutation.isPending} pending={reactivateMutation.isPending && reactivateMutation.variables === user.id} pendingLabel="Reactivating…" leadingIcon={<RefreshCw className="h-4 w-4" />} onClick={() => { reactivateMutation.reset(); reactivateMutation.mutate(user.id); }}>Reactivate</Button>
-                  <Button size="sm" variant="destructive" disabled={reactivateMutation.isPending} leadingIcon={<Trash2 className="h-4 w-4" />} onClick={() => { purgeMutation.reset(); setPurging(user); }}>Purge</Button>
+                <div className="min-w-0 flex-1">
+                  <AgentIdentity user={user} />
+                  <div className="mt-2 flex flex-wrap gap-2 pl-12">
+                    <Badge variant="neutral">Deactivated</Badge>
+                    <Badge variant={roleVariant(user.role)}>{user.role}</Badge>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 sm:justify-end">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="flex-auto sm:min-h-11 lg:min-h-9"
+                    aria-label={`Reactivate ${user.name} (${user.email || user.id})`}
+                    aria-haspopup="dialog"
+                    leadingIcon={<RefreshCw className="h-4 w-4" />}
+                    onClick={() => setAccessChange({ action: "reactivate", user })}
+                  >
+                    Reactivate
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="flex-auto text-rust-600 hover:bg-rust-400/10 hover:text-rust-600 sm:min-h-11 lg:min-h-9"
+                    aria-label={`Purge ${user.name} (${user.email || user.id})`}
+                    aria-haspopup="dialog"
+                    leadingIcon={<Trash2 className="h-4 w-4" />}
+                    onClick={() => setAccessChange({ action: "purge", user })}
+                  >
+                    Purge
+                  </Button>
                 </div>
               </div>
             ))}
@@ -322,7 +329,7 @@ export default function AgentsPage() {
           onClose={() => setAccount(null)}
           onSaved={(message) => {
             setAccount(null);
-            setNotice(message);
+            setNotice({ message });
           }}
         />
       )}
@@ -342,8 +349,17 @@ export default function AgentsPage() {
           error={setIdentityMutation.error}
         />
       )}
-      <ConfirmDialog open={Boolean(deactivating)} onOpenChange={(open) => { if (!open) { setDeactivating(null); deactivateMutation.reset(); } }} title="Deactivate agent access?" description={<><span>{deactivating?.name ?? "This agent"} will no longer appear in the active roster or receive new assignments. Historical work remains available, and an administrator can reactivate the account later.</span>{deactivateMutation.isError && <span role="alert" className="mt-3 block font-semibold text-semantic-danger">{deactivateMutation.error instanceof Error ? deactivateMutation.error.message : "Deactivation failed. Please try again."}</span>}</>} confirmLabel="Deactivate agent" destructive pending={deactivateMutation.isPending} onConfirm={() => { if (deactivating) deactivateMutation.mutate(deactivating.id); }} />
-      <ConfirmDialog open={Boolean(purging)} onOpenChange={(open) => { if (!open) { setPurging(null); purgeMutation.reset(); } }} title="Permanently purge this account?" description={<><span>{purging?.name ?? "This user"} and all sign-in data, SSO links, recognitions, approvals, and time entries owned by the account will be permanently removed. Historical records with optional attribution will remain but will no longer identify this user. This cannot be undone.</span>{purgeMutation.isError && <span role="alert" className="mt-3 block font-semibold text-semantic-danger">{purgeMutation.error instanceof Error ? purgeMutation.error.message : "Account purge failed. Please try again."}</span>}</>} confirmLabel="Permanently purge" destructive pending={purgeMutation.isPending} onConfirm={() => { if (purging) purgeMutation.mutate(purging.id); }} />
+      {accessChange && (
+        <AgentAccessDialog
+          change={accessChange}
+          rosterRef={accessChange.action === "deactivate" ? activeHeading : inactiveHeading}
+          onCancel={() => setAccessChange(null)}
+          onSaved={(message) => {
+            setAccessChange(null);
+            setNotice({ message, section: accessChange.action === "deactivate" ? "active" : "inactive" });
+          }}
+        />
+      )}
     </PageFrame>
   );
 }

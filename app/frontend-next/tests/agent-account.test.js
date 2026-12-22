@@ -77,6 +77,7 @@ test("closing the editor unmounts drafts and saving blocks dismissal before the 
       },
       useMemo: factory => factory(),
       useEffect() {},
+      useRef: current => ({ current }),
     },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "@tanstack/react-query": {
@@ -88,6 +89,7 @@ test("closing the editor unmounts drafts and saving blocks dismissal before the 
       useMutation: () => ({ isPending: false, mutate: value => calls.push(value) }),
     },
     "lucide-react": require("lucide-react"),
+    "@/components/admin/AgentAccessDialog": { AgentAccessDialog: "agent-access-dialog" },
     "@/components/admin/AgentActions": { AgentActions: "agent-actions" },
     "@/components/ui": { Button: "button", Dialog: "dialog" },
     "@/components/layout/PageLayout": { PageFrame: "main", PageHeader: "header" },
