@@ -140,3 +140,21 @@ test("a ticket provider round trip removes suggested defaults but keeps explicit
     });
   }
 });
+
+test("a blocked organization edit can be reviewed after navigation or a failed save", () => {
+  let reviews = 0;
+  const props = {
+    dirty: true, canSave: false, blockedReason: "Review Logo URL",
+    onReview: () => reviews++,
+  };
+  for (const error of [undefined, "Request failed"]) {
+    const bar = SettingsSaveBar({ ...props, error });
+    const [review, discard, submit] = descendants(bar, "button");
+    assert.equal(review.props.children, props.blockedReason);
+    review.props.onClick();
+    assert.equal(discard.props.children, "Discard");
+    assert.equal(submit.props.disabled, true);
+  }
+  assert.equal(reviews, 2);
+  assert.equal(descendants(SettingsSaveBar({ ...props, pending: true }), "button").length, 2);
+});

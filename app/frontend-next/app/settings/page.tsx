@@ -23,6 +23,8 @@ import {
   Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
 import { MODEL_PROVIDERS, modelProviderId, switchModelProvider, validModelId, type ModelChoices } from "@/lib/model-options";
+import { OrganizationFields } from "@/components/settings/OrganizationFields";
+import { organizationErrors, organizationFields } from "@/lib/organization-settings";
 import { CategorySettings } from "@/components/settings/CategorySettings";
 import { NotificationSettings } from "@/components/settings/NotificationSettings";
 import { ProviderChoices } from "@/components/settings/ProviderChoices";
@@ -194,7 +196,13 @@ export default function SettingsPage() {
     if (!container || !destination.target) return;
     const tab = document.getElementById(`settings-tab-${destination.tab}`);
     tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    document.getElementById(destination.target)?.scrollIntoView({ block: "start" });
+    const target = document.getElementById(destination.target);
+    if (target instanceof HTMLInputElement) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    } else {
+      target?.scrollIntoView({ block: "start" });
+    }
   }, [destination]);
 
   const selectSettingsTab = (tab: (typeof SETTINGS_TABS)[number]) => {
@@ -297,7 +305,14 @@ export default function SettingsPage() {
   const isDirty = Object.entries(draft).some(([key, value]) => value !== baselineForm[key]);
   const payload = settingsPayload(baselineForm, effectiveDraft);
   const invalidModel = draft.DEFAULT_MODEL !== undefined && !validModelId(draft.DEFAULT_MODEL);
-  const canSave = !invalidModel && Object.keys(payload).length > 0;
+  const brandingErrors = organizationErrors(baselineForm, draft);
+  const invalidField = organizationFields.find(({ key }) => brandingErrors[key]);
+  const canSave = !invalidField && !invalidModel && Object.keys(payload).length > 0;
+  const reviewOrganization = () => {
+    if (!invalidField) return;
+    window.history.replaceState(window.history.state, "", "#settings-workspace");
+    setDestination({ tab: "workspace", target: `settings-${invalidField.key}` });
+  };
 
   const handleProviderChange = (id: (typeof MODEL_PROVIDERS)[number]) => {
     const provider = catalog?.[id];
@@ -821,25 +836,12 @@ export default function SettingsPage() {
           <CategorySettings />
         </SettingsSection>
 
-        {/* ═══ Organization / Branding ═══ */}
-        <SettingsSection id="settings-workspace" title="Organization" subtitle="Customize the workspace name and branding shown across Tickety OPS Tower">
-          <Field label="Organization Name">
-            <input type="text" value={form.ORG_NAME || ""} onChange={(e) => handleChange("ORG_NAME", e.target.value)} placeholder="Your organization" className="input-base" />
-          </Field>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Logo URL">
-              <input type="text" value={form.ORG_LOGO_URL || ""} onChange={(e) => handleChange("ORG_LOGO_URL", e.target.value)} placeholder="https://…" className="input-base" />
-            </Field>
-            <Field label="Primary Color">
-              <input type="text" value={form.ORG_PRIMARY_COLOR || ""} onChange={(e) => handleChange("ORG_PRIMARY_COLOR", e.target.value)} placeholder="#6B8E5A" className="input-base" />
-            </Field>
-          </div>
+        <SettingsSection id="settings-workspace" title="Organization" subtitle="Use an HTTPS address or site path for the logo and a hex code for the brand color.">
+          <OrganizationFields values={form} baseline={baselineForm} errors={brandingErrors} onChange={handleChange} />
         </SettingsSection>
 
-        {/* ═══ Custom Statuses ═══ */}
         <StatusConfigSection canManage={canAccessSettings} />
 
-        {/* ═══ Custom Priorities ═══ */}
         <PriorityConfigSection canManage={canAccessSettings} />
 
         <SettingsSection id="settings-notifications" title="Notifications" subtitle="Turn alerts on or off for each event. Each change saves immediately.">
@@ -1041,7 +1043,10 @@ export default function SettingsPage() {
         <SettingsSaveBar
           dirty={isDirty}
           canSave={canSave}
-          blockedReason={invalidModel ? "Enter a valid model ID in AI settings." : undefined}
+          onReview={invalidField ? reviewOrganization : undefined}
+          blockedReason={invalidField
+            ? `Review ${invalidField.label}`
+            : invalidModel ? "Enter a valid model ID in AI settings." : undefined}
           pending={mutation.isPending}
           saved={mutation.isSuccess}
           error={mutation.isError ? configErrorMessage(mutation.error, "Could not save changes.") : undefined}
