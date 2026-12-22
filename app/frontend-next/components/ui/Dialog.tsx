@@ -5,6 +5,7 @@ import {
   useCallback,
   useId,
   useRef,
+  useState,
 } from "react";
 import { X } from "lucide-react";
 import { Button, IconButton } from "./Button";
@@ -122,8 +123,11 @@ export interface ConfirmDialogProps {
   pending?: boolean;
 }
 
-export function ConfirmDialog({
-  open,
+export function ConfirmDialog({ open, ...props }: ConfirmDialogProps) {
+  return open ? <OpenConfirmation {...props} /> : null;
+}
+
+function OpenConfirmation({
   onOpenChange,
   title,
   description,
@@ -131,19 +135,42 @@ export function ConfirmDialog({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   destructive = false,
-  pending = false,
-}: ConfirmDialogProps) {
+  pending: externalPending = false,
+}: Omit<ConfirmDialogProps, "open">) {
+  const [status, setStatus] = useState<"idle" | "submitting" | "failed">("idle");
+  const pending = externalPending || status === "submitting";
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirm = async () => {
+    if (pending) return;
+    try {
+      const result = onConfirm();
+      if (!result) return;
+      setStatus("submitting");
+      await result;
+      setStatus("idle");
+    } catch {
+      setStatus("failed");
+    }
+  };
   const requestClose = (nextOpen: boolean) => {
     if (!pending) onOpenChange(nextOpen);
   };
 
   return (
     <Dialog
-      open={open}
+      open
       onOpenChange={requestClose}
       title={title}
-      description={description}
+      description={
+        <>
+          {description}
+          {status === "failed" && (
+            <span role="alert" className="mt-3 block rounded-lg bg-[var(--color-danger-soft)] p-3 text-semantic-danger">
+              We couldn’t confirm the result. Check the latest status before trying again.
+            </span>
+          )}
+        </>
+      }
       role="alertdialog"
       closeOnBackdrop={!pending}
       dismissible={!pending}
@@ -155,7 +182,7 @@ export function ConfirmDialog({
           </Button>
           <Button
             variant={destructive ? "destructive" : "primary"}
-            onClick={onConfirm}
+            onClick={confirm}
             pending={pending}
             pendingLabel={destructive ? "Removing…" : "Saving…"}
           >

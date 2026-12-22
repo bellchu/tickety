@@ -3,17 +3,22 @@ const test = require("node:test");
 const { loadComponentTs } = require("./helpers/load-pure-ts");
 const { descendants } = require("./helpers/react-tree");
 
-const { Dialog, ConfirmDialog } = loadComponentTs("ui/Dialog.tsx", {
-  react: {
-    useCallback: callback => callback,
-    useId: () => "dialog-id",
-    useRef: current => ({ current }),
-  },
-  "react/jsx-runtime": require("react/jsx-runtime"),
-  "lucide-react": require("lucide-react"),
-  "./Button": { Button: "button", IconButton: "icon-button" },
-  "@/lib/utils": { cn: require("clsx").clsx },
-});
+function loadDialog(useState = initial => [initial, () => {}]) {
+  return loadComponentTs("ui/Dialog.tsx", {
+    react: {
+      useState,
+      useCallback: callback => callback,
+      useId: () => "dialog-id",
+      useRef: current => ({ current }),
+    },
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "lucide-react": require("lucide-react"),
+    "./Button": { Button: "button", IconButton: "icon-button" },
+    "@/lib/utils": { cn: require("clsx").clsx },
+  });
+}
+
+const { Dialog, ConfirmDialog } = loadDialog();
 
 test("dialog mounts as a native modal and releases it when removed", () => {
   const actions = [];
@@ -66,7 +71,8 @@ test("Escape, backdrop and close controls respect each dismissal mode", () => {
 test("confirmation prefers Cancel and blocks dismissal while saving", () => {
   for (const pending of [false, true]) {
     const changes = [];
-    const confirmation = ConfirmDialog({ open: true, pending, onOpenChange: value => changes.push(value) });
+    const open = ConfirmDialog({ open: true, pending, onOpenChange: value => changes.push(value) });
+    const confirmation = open.type(open.props);
     const dialog = Dialog(confirmation.props);
     const [cancel, confirm] = descendants(dialog, "button");
     assert.equal(dialog.props.role, "alertdialog");
@@ -75,5 +81,43 @@ test("confirmation prefers Cancel and blocks dismissal while saving", () => {
     assert.equal(confirm.props.pending, pending);
     cancel.props.onClick();
     assert.deepEqual(changes, pending ? [] : [false]);
+  }
+});
+
+test("async confirmation blocks immediate dismissal until resolution and reports rejection", async () => {
+  for (const fails of [false, true]) {
+    let state;
+    const { Dialog, ConfirmDialog } = loadDialog(initial => [state ?? initial, next => { state = next; }]);
+    const request = Promise.withResolvers();
+    let calls = 0;
+    const changes = [];
+    const open = ConfirmDialog({
+      open: true,
+      onOpenChange: next => changes.push(next),
+      onConfirm: () => { calls++; return request.promise; },
+    });
+    function render() {
+      const dialog = Dialog(open.type(open.props).props);
+      const [cancel, confirm] = descendants(dialog, "button");
+      return { dialog, cancel, confirm };
+    }
+    const completion = render().confirm.props.onClick();
+    const busy = render();
+    busy.dialog.props.onCancel({ preventDefault() {} });
+    busy.cancel.props.onClick();
+    await busy.confirm.props.onClick();
+    assert.equal(calls, 1);
+    assert.equal(busy.confirm.props.pending, true);
+    assert.deepEqual(changes, []);
+    if (fails) request.reject(new Error("sensitive response"));
+    else request.resolve();
+    await completion;
+    const result = render();
+    assert.equal(result.confirm.props.pending, false);
+    const alerts = descendants(result.dialog, "span").filter(element => element.props.role === "alert");
+    assert.equal(alerts.length, Number(fails));
+    if (fails) assert.doesNotMatch(alerts[0].props.children, /sensitive response/);
+    result.cancel.props.onClick();
+    assert.deepEqual(changes, [false]);
   }
 });

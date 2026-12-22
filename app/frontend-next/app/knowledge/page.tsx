@@ -79,7 +79,7 @@ export default function KnowledgeBasePage() {
   const visibleArticles = articles;
   const categories = categoriesQuery.data?.categories ?? [];
   const hasFilters = Boolean(search || categoryFilter || statusFilter);
-  const actionError = deleteMut.error || feedbackMut.error || readMut.error;
+  const actionError = feedbackMut.error || readMut.error;
   const actionErrorMessage = actionError instanceof Error
     ? actionError.message
     : "Could not load categories or complete the requested action.";
@@ -88,7 +88,7 @@ export default function KnowledgeBasePage() {
     <PageHeader eyebrow="Self-service operations" icon={<BookOpen className="h-4 w-4" />} title="Knowledge base" description="Turn proven resolutions into clear, trusted guidance for requesters and support teams." actions={canManage ? <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => { setNotice(null); setShowForm(true); }}>New article</Button> : undefined} />
 
     {notice && <Alert variant="success" title="Knowledge base updated">{notice}</Alert>}
-    {(deleteMut.isError || feedbackMut.isError || readMut.isError || categoriesQuery.isError) && <Alert variant="danger" title="Some knowledge actions are unavailable">{actionErrorMessage}</Alert>}
+    {(feedbackMut.isError || readMut.isError || categoriesQuery.isError) && <Alert variant="danger" title="Some knowledge actions are unavailable">{actionErrorMessage}</Alert>}
 
     {canManage && <div className="flex flex-wrap gap-2" aria-label="Article publication status">
       {([{"value":"","label":"All"},{"value":"published","label":"Published"},{"value":"draft","label":"Drafts"},{"value":"archived","label":"Archived"}] as const).map((view) => <button key={view.value || "all"} type="button" aria-pressed={statusFilter === view.value} onClick={() => setStatusFilter(view.value)} className={`min-h-11 rounded-full border px-3 text-xs font-semibold transition-colors sm:min-h-9 ${statusFilter === view.value ? "border-clay-300 bg-[var(--color-primary-soft)] text-semantic-primary" : "border-linen-400 bg-linen-50 text-ink-500 hover:bg-linen-200"}`}>{view.label}</button>)}
@@ -100,7 +100,23 @@ export default function KnowledgeBasePage() {
 
     <ArticleReaderDialog open={Boolean(selected)} article={selected} canManage={canManage} onClose={() => { if (!feedbackMut.isPending) { setSelected(null); feedbackMut.reset(); } }} onEdit={(article) => { setSelected(null); setEditing(article); }} onDelete={(article) => { setSelected(null); setDeleting(article); }} onFeedback={(helpful) => selected && feedbackMut.mutate({ id: selected.id, helpful })} pending={feedbackMut.isPending} error={feedbackMut.error} />
     {canManage && <ArticleFormDialog open={showForm || Boolean(editing)} article={editing} categories={categories} onClose={() => { if (!createMut.isPending && !updateMut.isPending) { setShowForm(false); setEditing(null); createMut.reset(); updateMut.reset(); } }} onSubmit={(payload) => editing ? updateMut.mutate({ id: editing.id, payload }) : createMut.mutate(payload)} pending={createMut.isPending || updateMut.isPending} error={createMut.error || updateMut.error} />}
-    {canManage && <ConfirmDialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open) { setDeleting(null); deleteMut.reset(); } }} title="Delete article?" description={<>This permanently removes <strong>{deleting?.title}</strong> and its feedback history. This action cannot be undone.</>} confirmLabel="Delete article" destructive pending={deleteMut.isPending} onConfirm={() => { if (deleting) deleteMut.mutate(deleting.id); }} />}
+    {canManage && deleting && (
+      <ConfirmDialog
+        open
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleting(null);
+            deleteMut.reset();
+          }
+        }}
+        title="Delete article?"
+        description={<>This permanently removes <strong>{deleting.title}</strong> and its feedback history. This action cannot be undone.</>}
+        confirmLabel="Delete article"
+        destructive
+        pending={deleteMut.isPending}
+        onConfirm={async () => { await deleteMut.mutateAsync(deleting.id); }}
+      />
+    )}
   </PageFrame>;
 }
 function ArticleSkeleton() { return <div className="grid gap-4 lg:grid-cols-2" aria-label="Loading knowledge articles">{Array.from({ length: 4 }, (_, i) => <div key={i} className="card-surface p-5"><Skeleton className="h-5 w-3/4" /><Skeleton className="mt-4 h-4 w-full" /><Skeleton className="mt-2 h-4 w-2/3" /><Skeleton className="mt-5 h-6 w-1/3" /></div>)}</div>; }
