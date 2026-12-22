@@ -10,11 +10,11 @@ import {
   ShieldCheck,
   UserRound,
   Users,
-  X,
 } from "lucide-react";
 import { Alert, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { EmailSendBar, useEmailDelivery } from "@/components/email/EmailDelivery";
 import { EmailDraftField } from "@/components/email/EmailDraftField";
+import { SelectedRecipient } from "@/components/email/SelectedRecipient";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 import { api } from "@/lib/api";
 import { MAX_RECIPIENTS, recipientSelection } from "@/lib/email-recipients";
@@ -112,21 +112,15 @@ export default function EmailPage() {
 
   function renderRecipient(recipient: EmailRecipient) {
     return (
-      <button
+      <SelectedRecipient
         key={recipient.id}
-        id={`remove-${recipient.id}`}
-        type="button"
-        onClick={() => {
+        recipient={recipient}
+        onRemove={() => {
           const index = selected.indexOf(recipient);
           focusRecipient(selected[index - 1] ?? selected[1]);
           toggleRecipient(recipient);
         }}
-        className="inline-flex min-h-8 max-w-full scroll-mt-20 items-center gap-1 rounded-full border border-clay-400/30 bg-clay-50 px-2 py-1 text-xs font-medium text-clay-700"
-        aria-label={`Remove ${recipient.name} (${recipient.email})`}
-      >
-        <span className="min-w-0 [overflow-wrap:anywhere]">{recipient.name}</span>
-        <X className="h-3 w-3 shrink-0" aria-hidden="true" />
-      </button>
+      />
     );
   }
 

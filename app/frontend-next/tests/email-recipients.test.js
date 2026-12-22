@@ -1,8 +1,40 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { loadPureTs } = require("./helpers/load-pure-ts");
+const { loadPureTs, loadComponentTs } = require("./helpers/load-pure-ts");
+const { descendants } = require("./helpers/react-tree");
 const { recipientSelection } = loadPureTs("email-recipients.ts");
+const { SelectedRecipient } = loadComponentTs("email/SelectedRecipient.tsx", {
+  "react/jsx-runtime": require("react/jsx-runtime"),
+  "lucide-react": { X: "icon" },
+});
 const people = Array.from({ length: 101 }, (_, id) => ({ id: String(id) }));
+
+test("same-name selections show the exact address and remove the corresponding identity", () => {
+  const removed = [];
+  for (const { id } of people.slice(0, 50)) {
+    const recipient = { id, name: "Alex Kim", email: `alex+${id}@example.test` };
+    const button = SelectedRecipient({ recipient, onRemove: () => removed.push(id) });
+    assert.equal(button.type, "button");
+    assert.equal(button.props.type, "button");
+    assert.equal(button.props.id, `remove-${id}`);
+    const identity = descendants(button, "bdi");
+    assert.deepEqual(identity.map(part => part.props.children), [recipient.name, recipient.email]);
+    assert.equal(descendants(button, "span")[0].props.children, "Remove ");
+    assert.equal(button.props["aria-label"], undefined);
+    assert.equal(identity[1].props.dir, "ltr");
+    button.props.onClick();
+  }
+  assert.deepEqual(removed, people.slice(0, 50).map(person => person.id));
+});
+
+test("empty names and names matching the email show and announce the address once", () => {
+  const email = "alex@example.test";
+  for (const name of ["", "   ", email, ` ${email.toUpperCase()} `]) {
+    const button = SelectedRecipient({ recipient: { id: "local:1", name, email } });
+    assert.deepEqual(descendants(button, "bdi").map(part => part.props.children), [email]);
+    assert.equal(descendants(button, "span")[0].props.children, "Remove ");
+  }
+});
 
 test("bulk recipient actions describe exactly which unselected matches fit", () => {
   for (let count = 0; count <= 50; count++) {
