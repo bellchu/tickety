@@ -39,9 +39,10 @@ interface EmailSendBarProps {
   delivery: ReturnType<typeof useEmailDelivery>;
   count: number;
   enabled: boolean;
+  review?: "subject" | "message";
 }
 
-export function EmailSendBar({ delivery, count, enabled }: EmailSendBarProps) {
+export function EmailSendBar({ delivery, count, enabled, review }: EmailSendBarProps) {
   const { pending, accepted, error } = delivery;
   const rejected = error instanceof APIError && error.status >= 400 && error.status < 500;
   const recipients = count === 1 ? "1 recipient" : `${count} recipients`;
@@ -57,6 +58,18 @@ export function EmailSendBar({ delivery, count, enabled }: EmailSendBarProps) {
         <Alert variant="success" title="Email accepted by SendGrid" className="flex-row gap-2 p-3 text-xs">
           {accepted} private {accepted === 1 ? "delivery" : "deliveries"} accepted.
         </Alert>
+      ) : review ? (
+        <button
+          type="button"
+          className="min-h-10 text-left text-sm font-semibold text-rust-600 underline underline-offset-4"
+          onClick={() => {
+            const field = document.getElementById(`email-${review}`);
+            field?.focus({ preventScroll: true });
+            field?.scrollIntoView({ block: "center" });
+          }}
+        >
+          Review {review}
+        </button>
       ) : (
         <p className="text-xs leading-5 text-ink-500">
           {count > 0 && <strong className="block text-ink-700">{recipients}</strong>}

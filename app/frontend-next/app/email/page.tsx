@@ -14,8 +14,10 @@ import {
 } from "lucide-react";
 import { Alert, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { EmailSendBar, useEmailDelivery } from "@/components/email/EmailDelivery";
+import { EmailDraftField } from "@/components/email/EmailDraftField";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 import { api } from "@/lib/api";
+import { emailText } from "@/lib/email-text";
 import type { EmailAudience, EmailRecipient } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -32,13 +34,13 @@ export default function EmailPage() {
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const emailAccess = canUseEmail(authQuery.data);
   const [audience, setAudience] = useState<EmailAudience>("agents");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => emailText("search", ""));
   const [directorySearch, setDirectorySearch] = useState("");
   const searchDirectory = useDebouncedCallback((search: string) => setDirectorySearch(search.trim()), 300);
-  const searchPending = directorySearch !== search.trim();
+  const searchPending = directorySearch !== search.value;
   const [selected, setSelected] = useState<EmailRecipient[]>([]);
-  const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
+  const [subject, setSubject] = useState(() => emailText("subject", ""));
+  const [body, setBody] = useState(() => emailText("body", ""));
 
   const statusQuery = useQuery({
     queryKey: ["email-status"],
@@ -48,28 +50,29 @@ export default function EmailPage() {
   const recipientsQuery = useQuery({
     queryKey: ["email-recipients", audience, directorySearch],
     queryFn: ({ signal }) => api.getEmailRecipients(audience, directorySearch, signal),
-    enabled: emailAccess && !searchPending,
+    enabled: emailAccess && search.valid && !searchPending,
   });
   const delivery = useEmailDelivery(() => {
     setSelected([]);
-    setSubject("");
-    setBody("");
+    setSubject(emailText("subject", ""));
+    setBody(emailText("body", ""));
   });
 
   const selectedIds = useMemo(() => new Set(selected.map((recipient) => recipient.id)), [selected]);
-  const directory = searchPending || recipientsQuery.isError ? undefined : recipientsQuery.data;
+  const directory = !search.valid || searchPending || recipientsQuery.isError ? undefined : recipientsQuery.data;
   const recipients = directory?.recipients ?? [];
   const configured = statusQuery.isSuccess && statusQuery.data.configured;
-  const canSend = configured && selected.length > 0 && Boolean(subject.trim() && body.trim()) && !delivery.pending;
+  const canSend = configured && selected.length > 0 && subject.valid && body.valid && !delivery.pending;
   const isAdmin = authQuery.data?.role.toLowerCase() === "admin";
 
-  function changeSearch(value: string) {
-    setSearch(value);
-    if (value.trim()) {
-      searchDirectory(value);
+  function changeSearch(raw: string) {
+    const next = emailText("search", raw);
+    setSearch(next);
+    if (next.valid && next.value) {
+      searchDirectory(raw);
     } else {
       searchDirectory.cancel();
-      setDirectorySearch("");
+      if (next.valid) setDirectorySearch("");
     }
   }
 
@@ -160,23 +163,32 @@ export default function EmailPage() {
             <label className="relative mt-4 block">
               <span className="sr-only">Search {audience}</span>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-              <input className="input-base input-search w-full" type="search" value={search} onChange={(event) => changeSearch(event.target.value)} placeholder={`Search ${audience} by name, email, or title`} />
+              <input
+                className="input-base input-search"
+                type="search"
+                value={search.raw}
+                aria-invalid={search.error ? true : undefined}
+                aria-describedby={search.error ? "email-search-error" : undefined}
+                onChange={(event) => changeSearch(event.target.value)}
+                placeholder={`Search ${audience} by name, email, or title`}
+              />
             </label>
+            <p id="email-search-error" role="status" className="mt-1.5 text-xs font-medium text-rust-600 empty:mt-0">{search.error}</p>
           </div>
 
           <div className="flex items-center justify-between border-b border-linen-300 bg-linen-100 px-4 py-2.5 text-xs text-ink-500">
-            <span role="status">{directory ? `${directory.total}${directory.truncated ? "+" : ""} matching` : recipientsQuery.isError && !searchPending ? "Directory unavailable" : "Loading directory…"} · {selected.length} selected</span>
+            <span role="status">{!search.valid ? "Search paused" : directory ? `${directory.total}${directory.truncated ? "+" : ""} matching` : recipientsQuery.isError && !searchPending ? "Directory unavailable" : "Loading directory…"} · {selected.length} selected</span>
             <button type="button" onClick={selectVisible} disabled={!recipients.length || selected.length >= MAX_RECIPIENTS} className="font-semibold text-semantic-primary hover:underline disabled:opacity-50">Select visible</button>
           </div>
 
-          <div className="max-h-[30rem] overflow-y-auto">
+          {search.valid && <div className="max-h-[30rem] overflow-y-auto">
             {directory?.truncated && <p className="border-b border-linen-300 bg-amber-50 px-4 py-2 text-xs text-amber-800">Showing the first matches. Refine your search to find someone else.</p>}
             {searchPending || recipientsQuery.isLoading ? (
               <div className="space-y-2 p-4">{[1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-14 w-full" />)}</div>
             ) : recipientsQuery.isError ? (
               <ErrorState className="m-4" title="Recipient directory unavailable" description="No addresses were loaded." onRetry={() => void recipientsQuery.refetch()} retrying={recipientsQuery.isFetching} />
             ) : recipients.length === 0 ? (
-              <EmptyState className="m-4 min-h-48" icon={audience === "agents" ? <Users className="h-5 w-5" /> : <UserRound className="h-5 w-5" />} title={`No ${audience} found`} description={search ? "Try a different search." : audience === "users" ? "Refresh the external ITSM directory in Settings to load requesters." : "No active agents with deliverable email addresses are available."} />
+              <EmptyState className="m-4 min-h-48" icon={audience === "agents" ? <Users className="h-5 w-5" /> : <UserRound className="h-5 w-5" />} title={`No ${audience} found`} description={search.value ? "Try a different search." : audience === "users" ? "Refresh the external ITSM directory in Settings to load requesters." : "No active agents with deliverable email addresses are available."} />
             ) : (
               <div className="divide-y divide-linen-300">
                 {recipients.map((recipient) => {
@@ -194,7 +206,7 @@ export default function EmailPage() {
                 })}
               </div>
             )}
-          </div>
+          </div>}
         </fieldset>
 
         <form
@@ -205,8 +217,8 @@ export default function EmailPage() {
             delivery.send({
               audience,
               recipient_ids: selected.map((recipient) => recipient.id),
-              subject: subject.trim(),
-              body: body.trim(),
+              subject: subject.value,
+              body: body.value,
             });
           }}
         >
@@ -247,20 +259,11 @@ export default function EmailPage() {
               </div>
             </div>
 
-            <label className="block">
-              <span className="text-sm font-medium text-ink-700">Subject</span>
-              <input className="input-base mt-2 w-full" required maxLength={200} value={subject} onChange={(event) => { setSubject(event.target.value); delivery.clearNotice(); }} placeholder="How can we help?" />
-              <span className="mt-1 block text-right text-[11px] text-ink-400">{subject.length}/200</span>
-            </label>
-
-            <label className="block">
-              <span className="text-sm font-medium text-ink-700">Message</span>
-              <textarea className="input-base mt-2 min-h-64 w-full resize-y py-3" required maxLength={50000} value={body} onChange={(event) => { setBody(event.target.value); delivery.clearNotice(); }} placeholder="Write a clear message…" />
-              <span className="mt-1 block text-right text-[11px] text-ink-400">{body.length.toLocaleString()}/50,000</span>
-            </label>
+            <EmailDraftField label="Subject" text={subject} onChange={(value) => { setSubject(emailText("subject", value)); delivery.clearNotice(); }} />
+            <EmailDraftField label="Message" text={body} onChange={(value) => { setBody(emailText("body", value)); delivery.clearNotice(); }} />
           </fieldset>
 
-          <EmailSendBar delivery={delivery} count={selected.length} enabled={canSend} />
+          <EmailSendBar delivery={delivery} count={selected.length} enabled={canSend} review={subject.error ? "subject" : body.error ? "message" : undefined} />
         </form>
       </div>
     </PageFrame>
