@@ -42,9 +42,17 @@ test("data-heavy pages pair bounded desktop tables with mobile cards", () => {
     const source = read("app", page, "page.tsx");
     assert.match(source, /DataTableViewport/, `${page} uses the accessible table viewport`);
     assert.match(source, /<DataTable(?: className="min-w-\[[^"]+\]")?>/, `${page} uses the shared fixed-layout table`);
-    assert.match(source, /md:hidden/, `${page} supplies a narrow-screen layout`);
+    const breakpoint = page === "agents" ? "xl" : "md";
+    assert.match(source, new RegExp(`${breakpoint}:hidden`), `${page} supplies a narrow-screen layout`);
     assert.match(source, /ListText/, `${page} protects user-provided text`);
   }
+});
+
+test("agent cards give way to the roster table only when all action labels fit", () => {
+  const roster = read("app", "agents", "page.tsx");
+  assert.match(roster, /sm:grid-cols-2 xl:hidden/);
+  assert.match(roster, /<DataTableViewport label="Active agent roster" className="hidden xl:block">/);
+  assert.equal(roster.match(/\{actionsFor\(user\)\}/g)?.length, 2);
 });
 
 test("ticket queues preserve hierarchy without hiding routing or requester values", () => {

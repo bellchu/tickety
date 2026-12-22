@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link2, Plus, RefreshCw, Search, ShieldCheck, Trash2, Unlink, UserCog, Users } from "lucide-react";
-import { Alert, Badge, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, IconButton, ListText, Skeleton } from "@/components/ui";
+import { Plus, RefreshCw, Search, ShieldCheck, Trash2, Unlink, UserCog, Users } from "lucide-react";
+import { Alert, Badge, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
 import { api, APIError } from "@/lib/api";
 import { canAccessAdministration, isDemoContext } from "@/lib/auth";
 import { providerSelection } from "@/lib/agent-identity";
 import { accountChanges, accountDraft, type AccountSave } from "@/lib/agent-account";
 import type { UserExternalIdentityLink, UserOut } from "@/lib/types";
+import { AgentActions } from "@/components/admin/AgentActions";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
 const ROLES = [
@@ -26,7 +27,7 @@ function roleVariant(role: string): "danger" | "warning" | "success" | "neutral"
 }
 
 function initials(name: string) {
-  return name.split(" ").filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
+  return name.split(" ").filter(Boolean).map((part) => Array.from(part)[0]).slice(0, 2).join("").toUpperCase();
 }
 
 export default function AgentsPage() {
@@ -140,13 +141,22 @@ export default function AgentsPage() {
     return result;
   }, [identityLinksQuery.data]);
 
-  const filteredUsers = activeUsers;
-  const filteredInactiveUsers = inactiveUsers;
   const activeRoleCounts = usersQuery.data?.pages[0]?.activeRoleCounts;
   const retrying = usersQuery.isFetching && !usersQuery.isLoading;
   const hasIdentitySnapshot = identityLinksQuery.data !== undefined;
   const identityLinksLoading = identityLinksQuery.isLoading && !hasIdentitySnapshot;
   const identityLinksUnavailable = identityLinksQuery.isError && !hasIdentitySnapshot;
+
+  const identityState = identityLinksUnavailable ? "unavailable" : identityLinksLoading ? "loading" : "ready";
+  const actionsFor = (user: UserOut) => (
+    <AgentActions
+      user={user}
+      disabled={!hasIdentitySnapshot}
+      onLink={() => { setIdentityMutation.reset(); setLinking(user); }}
+      onEdit={() => setAccount(user)}
+      onDeactivate={() => { deactivateMutation.reset(); setDeactivating(user); }}
+    />
+  );
 
   if (authQuery.isLoading) {
     return <div className="mx-auto max-w-7xl space-y-6" aria-busy="true" aria-label="Checking user management access"><Skeleton className="h-28 w-full" /><Skeleton className="h-80 w-full" /></div>;
@@ -214,28 +224,56 @@ export default function AgentsPage() {
           <div className="space-y-3 p-5" aria-label="Loading agents" aria-busy="true">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div>
         ) : usersQuery.isError ? (
           <ErrorState className="m-5" title="The roster could not be loaded" description="No access changes were made. Check the service connection and try again." onRetry={() => void usersQuery.refetch()} retrying={retrying} />
-        ) : filteredUsers.length === 0 ? (
+        ) : activeUsers.length === 0 ? (
           <EmptyState className="m-5" icon={<Users className="h-5 w-5" />} title={search ? "No agents match this search" : "No active agents"} description={search ? "Try a name, role, email address, or title." : "Add an agent to begin assigning operational work."} action={search ? <Button variant="secondary" onClick={() => setSearch("")}>Clear search</Button> : <Button onClick={() => setAccount("new")}>Add agent</Button>} />
         ) : (
           <>
-            <div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">
-              {filteredUsers.map((user) => <AgentCard key={user.id} user={user} links={linksByUser.get(user.id) || []} identityState={identityLinksUnavailable ? "unavailable" : identityLinksLoading ? "loading" : "ready"} onLink={() => { setIdentityMutation.reset(); setLinking(user); }} onEdit={() => setAccount(user)} onDeactivate={() => { deactivateMutation.reset(); setDeactivating(user); }} />)}
+            <div className="grid gap-3 bg-linen-100/60 p-3 sm:grid-cols-2 xl:hidden">
+              {activeUsers.map(user => (
+                <DataListCard key={user.id} aria-label={user.name} className="flex flex-col gap-3">
+                  <AgentIdentity user={user} showTitle />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={roleVariant(user.role)} dot>{user.role}</Badge>
+                    <Badge>Tier {user.tier}</Badge>
+                    <span className="ml-auto text-xs font-medium tabular-nums text-ink-600">{user.impact_points.toLocaleString()} impact</span>
+                  </div>
+                  <div className="flex-1 border-t border-linen-300 pt-3">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-500">Work identity</p>
+                    <WorkIdentity links={linksByUser.get(user.id) || []} state={identityState} />
+                  </div>
+                  {actionsFor(user)}
+                </DataListCard>
+              ))}
             </div>
-            <DataTableViewport label="Active agent roster" className="hidden md:block">
-              <DataTable className="min-w-[840px]">
-                <colgroup><col className="w-[28%]" /><col className="w-[14%]" /><col className="w-[17%]" /><col className="w-[23%]" /><col className="w-[8%]" /><col className="w-[10%]" /></colgroup>
-                <thead className="bg-linen-100 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-400">
-                  <tr><th className="px-5 py-3" scope="col">Agent</th><th className="px-4 py-3" scope="col">Access</th><th className="px-4 py-3" scope="col">Title</th><th className="px-4 py-3" scope="col">Work identity</th><th className="px-4 py-3 text-right" scope="col">Impact</th><th className="px-5 py-3 text-right" scope="col"><span className="sr-only">Actions</span></th></tr>
+            <DataTableViewport label="Active agent roster" className="hidden xl:block">
+              <DataTable>
+                <colgroup>
+                  <col className="w-[27%]" />
+                  <col className="w-32" />
+                  <col />
+                  <col className="w-32" />
+                  <col className="w-60" />
+                </colgroup>
+                <thead className="bg-linen-100 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+                  <tr>
+                    <th className="px-5 py-3" scope="col">Agent</th>
+                    <th className="px-3 py-3" scope="col">Access</th>
+                    <th className="px-3 py-3" scope="col">Work identity</th>
+                    <th className="px-3 py-3 text-right" scope="col">Impact</th>
+                    <th className="px-4 py-3 text-right" scope="col">Actions</th>
+                  </tr>
                 </thead>
                 <tbody className="divide-y divide-linen-300">
-                  {filteredUsers.map((user) => (
+                  {activeUsers.map(user => (
                     <tr key={user.id} className="transition-colors hover:bg-linen-100">
-                      <td className="px-5 py-4"><AgentIdentity user={user} /></td>
-                      <td className="px-4 py-4"><Badge variant={roleVariant(user.role)} dot>{user.role}</Badge><span className="mt-2 block text-[11px] font-medium text-ink-400">Tier {user.tier}</span></td>
-                      <td className="px-4 py-4"><ListText text={user.title || "Not set"} lines={2} className="text-xs text-ink-500" /></td>
-                      <td className="px-4 py-4"><WorkIdentity links={linksByUser.get(user.id) || []} state={identityLinksUnavailable ? "unavailable" : identityLinksLoading ? "loading" : "ready"} /></td>
-                      <td className="px-4 py-4 text-right font-medium tabular-nums text-ink-700">{user.impact_points.toLocaleString()}</td>
-                      <td className="px-5 py-4"><div className="flex justify-end gap-1"><IconButton size="sm" disabled={!hasIdentitySnapshot} aria-label={`Link work identity for ${user.name}`} icon={<Link2 className="h-4 w-4" />} onClick={() => { setIdentityMutation.reset(); setLinking(user); }} /><IconButton size="sm" aria-label={`Edit ${user.name}`} icon={<UserCog className="h-4 w-4" />} onClick={() => setAccount(user)} /><IconButton size="sm" aria-label={`Deactivate ${user.name}`} icon={<Trash2 className="h-4 w-4" />} onClick={() => { deactivateMutation.reset(); setDeactivating(user); }} /></div></td>
+                      <td className="px-5 py-4"><AgentIdentity user={user} showTitle /></td>
+                      <td className="px-3 py-4">
+                        <Badge variant={roleVariant(user.role)} dot>{user.role}</Badge>
+                        <span className="mt-1 block text-xs text-ink-500">Tier {user.tier}</span>
+                      </td>
+                      <td className="px-3 py-4"><WorkIdentity links={linksByUser.get(user.id) || []} state={identityState} /></td>
+                      <td className="px-3 py-4 text-right font-medium tabular-nums text-ink-700">{user.impact_points.toLocaleString()}</td>
+                      <td className="px-4 py-4">{actionsFor(user)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -255,12 +293,12 @@ export default function AgentsPage() {
           <div className="space-y-3 p-5" aria-label="Loading deactivated accounts" aria-busy="true"><Skeleton className="h-14 w-full" /></div>
         ) : inactiveUsersQuery.isError ? (
           <ErrorState className="m-5" title="Deactivated accounts could not be loaded" description="Active account management remains available. Try this directory again before reactivating or purging an account." onRetry={() => void inactiveUsersQuery.refetch()} retrying={inactiveUsersQuery.isFetching} />
-        ) : filteredInactiveUsers.length === 0 ? (
+        ) : inactiveUsers.length === 0 ? (
           <EmptyState className="m-5" icon={<Users className="h-5 w-5" />} title={search ? "No deactivated accounts match this search" : "No deactivated accounts"} description={search ? "Try another name, role, email address, or title." : "Accounts will appear here after their access is deactivated."} />
         ) : (
           <div className="divide-y divide-linen-300">
             {reactivateMutation.isError && <Alert className="m-4" variant="danger" title="Reactivation failed">{reactivateMutation.error instanceof Error ? reactivateMutation.error.message : "Please try again."}</Alert>}
-            {filteredInactiveUsers.map((user) => (
+            {inactiveUsers.map((user) => (
               <div key={user.id} className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1 opacity-75"><AgentIdentity user={user} /></div>
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
@@ -310,19 +348,36 @@ export default function AgentsPage() {
   );
 }
 
-function AgentIdentity({ user }: { user: UserOut }) {
-  return <div className="flex min-w-0 items-center gap-3"><span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ink-700 text-xs font-semibold text-white">{initials(user.name) || "?"}</span><span className="min-w-0"><ListText text={user.name} lines={1} className="font-semibold text-ink-700" /><ListText text={user.email || "No email"} lines={1} className="text-xs text-ink-400" /></span></div>;
+function AgentIdentity({ user, showTitle }: { user: UserOut; showTitle?: boolean }) {
+  return (
+    <div className="flex min-w-0 items-start gap-3">
+      <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ink-700 text-xs font-semibold text-white">
+        {initials(user.name) || "?"}
+      </span>
+      <span className="min-w-0">
+        <ListText text={user.name} className="text-sm font-semibold text-ink-700" />
+        <ListText text={user.email || "No email"} className="text-xs text-ink-500" />
+        {showTitle && <ListText text={user.title || "Title not set"} className="mt-1 text-xs text-ink-500" />}
+      </span>
+    </div>
+  );
 }
 
-function WorkIdentity({ links, state = "ready" }: { links: UserExternalIdentityLink[]; state?: "loading" | "unavailable" | "ready" }) {
-  if (state === "loading") return <span className="text-xs text-ink-400">Checking…</span>;
+function WorkIdentity({ links, state }: { links: UserExternalIdentityLink[]; state: "loading" | "unavailable" | "ready" }) {
+  if (state === "loading") return <span className="text-xs text-ink-500">Checking…</span>;
   if (state === "unavailable") return <span className="text-xs font-medium text-semantic-warning">Unavailable</span>;
-  if (!links.length) return <span className="text-xs text-ink-400">Not linked</span>;
-  return <div className="space-y-1">{links.map((link) => <div key={link.id} className="min-w-0"><ListText text={link.external_name} lines={1} className="text-xs font-semibold text-ink-600" /><ListText text={`${link.provider} · ${link.external_email || link.external_id}`} lines={1} className="text-[10px] text-ink-400" /></div>)}</div>;
-}
-
-function AgentCard({ user, links, identityState, onLink, onEdit, onDeactivate }: { user: UserOut; links: UserExternalIdentityLink[]; identityState: "loading" | "unavailable" | "ready"; onLink: () => void; onEdit: () => void; onDeactivate: () => void }) {
-  return <DataListCard><div className="flex min-w-0 items-start justify-between gap-3"><div className="min-w-0 flex-1"><AgentIdentity user={user} /></div><div className="flex shrink-0 gap-1"><IconButton size="sm" disabled={identityState !== "ready"} aria-label={`Link work identity for ${user.name}`} icon={<Link2 className="h-4 w-4" />} onClick={onLink} /><IconButton size="sm" aria-label={`Edit ${user.name}`} icon={<UserCog className="h-4 w-4" />} onClick={onEdit} /><IconButton size="sm" aria-label={`Deactivate ${user.name}`} icon={<Trash2 className="h-4 w-4" />} onClick={onDeactivate} /></div></div><div className="mt-4 flex flex-wrap items-center gap-2 border-t border-linen-300 pt-3"><Badge variant={roleVariant(user.role)} dot>{user.role}</Badge><Badge>T{user.tier}</Badge><span className="text-xs whitespace-nowrap text-ink-500">{user.impact_points.toLocaleString()} impact</span><ListText text={user.title || "Title not set"} lines={2} className="w-full text-xs text-ink-500 xs:w-auto xs:max-w-[15rem]" /></div><div className="mt-3 border-t border-linen-300 pt-3"><p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">Work identity</p><WorkIdentity links={links} state={identityState} /></div></DataListCard>;
+  if (!links.length) return <span className="text-xs text-ink-500">Not linked</span>;
+  return (
+    <div className="space-y-2">
+      {links.map(link => (
+        <div key={link.id} className="min-w-0 text-xs text-ink-500">
+          <ListText text={link.external_name} className="font-semibold text-ink-700" />
+          <ListText text={`${link.provider} #${link.external_id}`} />
+          {link.external_email && <ListText text={link.external_email} />}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function WorkIdentityDialog({
