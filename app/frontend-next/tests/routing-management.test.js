@@ -3,6 +3,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
+const { loadPureTs } = require("./helpers/load-pure-ts");
+const { settingsTabFromHash, SETTINGS_TABS } = loadPureTs("settings-navigation.ts");
+
 const page = fs.readFileSync(path.join(__dirname, "..", "components", "settings", "AIRoutingSettings.tsx"), "utf8");
 const routingRoute = fs.readFileSync(path.join(__dirname, "..", "app", "routing", "page.tsx"), "utf8");
 const api = fs.readFileSync(path.join(__dirname, "..", "lib", "api.ts"), "utf8");
@@ -91,10 +94,10 @@ test("global AI controls stay in settings while operational routing is consolida
   assert.doesNotMatch(page, /updateRoutingTriageAutomation/);
   assert.match(settings, /id="settings-ai-maintenance"/);
   assert.match(settings, /label="Repair AI Gaps"/);
-  assert.doesNotMatch(settings, /"settings-routing": "ai"/);
-  assert.match(settings, /"settings-system": "ai"/);
+  assert.equal(settingsTabFromHash("#settings-routing").target, null);
+  assert.deepEqual(settingsTabFromHash("#settings-system"), { tab: "ai", target: "settings-ai" });
   assert.match(settings, /href="\/routing"/);
-  assert.doesNotMatch(settings, /id: "system", label: "System"/);
+  assert.ok(!SETTINGS_TABS.some((item) => item.id === "system"));
   assert.doesNotMatch(routingRoute, /redirect/);
   assert.match(routingRoute, /title="Routing & triage"/);
   assert.match(navigation, /href: "\/routing"/);

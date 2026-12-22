@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, APIError } from "@/lib/api";
 import { directoryCount } from "@/lib/agent-search";
+import { SETTINGS_TABS, settingsKeyboardTab, settingsTabFromHash, type SettingsTabId } from "@/lib/settings-navigation";
 import { queryKeys } from "@/lib/query-keys";
 import { canAccessAdministration, canAccessProtectedIntelligence, isDemoAdministrationContext } from "@/lib/auth";
 import {
@@ -36,34 +37,6 @@ const PROVIDER_OPTIONS = [
 ];
 
 const PROVIDER_IDS = ["foundry", "custom"] as const;
-
-const SETTINGS_TABS = [
-  { id: "overview", label: "Overview", hash: "settings-status", description: "Readiness and administration entry points" },
-  { id: "ai", label: "AI", hash: "settings-ai", description: "Models, global automation switches, and maintenance" },
-  { id: "integrations", label: "Integrations", hash: "settings-ticketing", description: "Ticket sources, Confluence, SLA, and identities" },
-  { id: "workspace", label: "Workspace", hash: "settings-workspace", description: "Branding and ticket taxonomy" },
-  { id: "email", label: "Email", hash: "settings-email", description: "Outbound delivery and sender identity" },
-  { id: "access", label: "Access", hash: "settings-access", description: "Authentication, SSO, users, and roles" },
-] as const;
-
-type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
-
-const SETTINGS_TAB_HASHES: Record<string, SettingsTabId> = {
-  "settings-status": "overview",
-  "settings-ai": "ai",
-  "settings-automation": "ai",
-  "settings-ai-maintenance": "ai",
-  "settings-ticketing": "integrations",
-  "settings-directory": "integrations",
-  "settings-workspace": "workspace",
-  "settings-email": "email",
-  "settings-access": "access",
-  "settings-system": "ai",
-};
-
-function settingsTabFromHash(hash: string): SettingsTabId {
-  return SETTINGS_TAB_HASHES[hash.replace(/^#/, "")] ?? "overview";
-}
 
 const API_READ_ONLY_KEYS = new Set([
   "APP_MODE",
@@ -208,8 +181,8 @@ export default function SettingsPage() {
   const [freshserviceAuthMode, setFreshserviceAuthMode] = useState<FreshserviceAuthMode>("api");
   const [repairWindowUnit, setRepairWindowUnit] = useState<MaintenanceWindowUnit>("days");
   const [repairWindowValue, setRepairWindowValue] = useState(7);
-  const [activeTab, setActiveTab] = useState<SettingsTabId>("overview");
-  const pendingHashScrollRef = useRef<string | null>(null);
+  const [destination, setDestination] = useState(() => settingsTabFromHash(""));
+  const activeTab = destination.tab;
   const appMode = ((form.APP_MODE || data?.APP_MODE) as string) || "demo";
   const productionOperationalSettingsReadOnly = false;
   const productionSecuritySettingsReadOnly = false;
@@ -238,47 +211,31 @@ export default function SettingsPage() {
   }, [data]);
 
   useEffect(() => {
-    const syncTabFromHash = () => {
-      const hashId = window.location.hash.replace(/^#/, "");
-      pendingHashScrollRef.current = hashId || null;
-      setActiveTab(settingsTabFromHash(hashId));
-    };
+    const syncTabFromHash = () => setDestination(settingsTabFromHash(window.location.hash));
     syncTabFromHash();
     window.addEventListener("hashchange", syncTabFromHash);
     return () => window.removeEventListener("hashchange", syncTabFromHash);
   }, []);
 
-  useEffect(() => {
-    const hashId = pendingHashScrollRef.current;
-    if (!settingsQuery.isSuccess || !hashId || settingsTabFromHash(hashId) !== activeTab) return;
-    const frame = window.requestAnimationFrame(() => {
-      document.getElementById(hashId)?.scrollIntoView({ block: "start" });
-      pendingHashScrollRef.current = null;
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [activeTab, settingsQuery.isSuccess]);
+  const formReady = form.ITSM_PROVIDER !== undefined;
+  const revealDestination = useCallback((container: HTMLDivElement | null) => {
+    if (!container || !formReady || !destination.target) return;
+    const tab = document.getElementById(`settings-tab-${destination.tab}`);
+    tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    document.getElementById(destination.target)?.scrollIntoView({ block: "start" });
+  }, [destination, formReady]);
 
-  const selectSettingsTab = (tab: SettingsTabId) => {
-    setActiveTab(tab);
-    const config = SETTINGS_TABS.find((item) => item.id === tab);
-    if (config) window.history.replaceState(window.history.state, "", `#${config.hash}`);
-    window.requestAnimationFrame(() => document.getElementById(`settings-panel-${tab}`)?.scrollIntoView({ block: "start" }));
+  const selectSettingsTab = (tab: (typeof SETTINGS_TABS)[number]) => {
+    window.history.replaceState(window.history.state, "", `#${tab.hash}`);
+    document.getElementById(`settings-tab-${tab.id}`)?.focus({ preventScroll: true });
+    setDestination({ tab: tab.id, target: `settings-panel-${tab.id}` });
   };
 
   const handleSettingsTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const nextTab = settingsKeyboardTab(index, event.key);
+    if (!nextTab || event.altKey || event.metaKey || event.ctrlKey) return;
     event.preventDefault();
-    const lastIndex = SETTINGS_TABS.length - 1;
-    const nextIndex = event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? lastIndex
-        : event.key === "ArrowRight"
-          ? (index + 1) % SETTINGS_TABS.length
-          : (index - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
-    const nextTab = SETTINGS_TABS[nextIndex];
-    selectSettingsTab(nextTab.id);
-    document.getElementById(`settings-tab-${nextTab.id}`)?.focus();
+    selectSettingsTab(nextTab);
   };
 
   const jiraCheck = useAtlassianTest("Jira", form);
@@ -486,7 +443,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <PageFrame className="max-w-6xl space-y-8">
+    <PageFrame className="max-w-6xl space-y-8 [--settings-offset:10rem] min-[32rem]:[--settings-offset:8.25rem] sm:[--settings-offset:8rem] lg:[--settings-offset:4rem]">
       <PageHeader eyebrow="Administration" icon={<SettingsIcon className="h-5 w-5" />} title="System settings" description="Configure intelligence, ticketing, security, workflow, and operational maintenance." />
 
       {catalogError && !isAuthError(catalogError) && (
@@ -501,8 +458,8 @@ export default function SettingsPage() {
         </Alert>
       )}
 
-      <div className="sticky top-20 z-20 -mx-1 rounded-xl border border-linen-400 bg-linen-50/95 p-1 shadow-sm backdrop-blur">
-        <div role="tablist" aria-label="Settings sections" className="flex gap-1 overflow-x-auto">
+      <div className="sticky top-16 z-20 -mx-1 rounded-xl border border-linen-400 bg-linen-50 shadow-sm lg:top-0">
+        <div role="tablist" aria-label="Settings sections" className="flex gap-1 overflow-x-auto overscroll-x-contain p-1">
           {SETTINGS_TABS.map((tab, index) => {
             const selected = activeTab === tab.id;
             return (
@@ -514,10 +471,10 @@ export default function SettingsPage() {
                 aria-selected={selected}
                 aria-controls={`settings-panel-${tab.id}`}
                 tabIndex={selected ? 0 : -1}
-                onClick={() => selectSettingsTab(tab.id)}
+                onClick={() => selectSettingsTab(tab)}
                 onKeyDown={(event) => handleSettingsTabKeyDown(event, index)}
                 className={cn(
-                  "inline-flex min-h-11 shrink-0 items-center rounded-lg px-3 text-xs font-semibold transition-colors sm:min-h-10",
+                  "inline-flex min-h-11 shrink-0 items-center rounded-lg px-3 text-xs font-semibold scroll-mx-1 transition-colors sm:min-h-10",
                   selected ? "bg-ink-700 text-white shadow-sm" : "text-ink-500 hover:bg-linen-200 hover:text-ink-700"
                 )}
               >
@@ -526,14 +483,14 @@ export default function SettingsPage() {
             );
           })}
         </div>
-        <p className="px-2 pb-1 pt-1 text-[10px] font-medium text-ink-400 sm:hidden">Swipe horizontally to see every settings section.</p>
+        <p className="px-3 pb-2 text-[10px] font-medium text-ink-500 min-[32rem]:hidden">Swipe horizontally to see every settings section.</p>
       </div>
 
       <p className="-mt-5 text-xs text-ink-400" aria-live="polite">
         {SETTINGS_TABS.find((tab) => tab.id === activeTab)?.description}
       </p>
 
-      <div className="space-y-8">
+      <div ref={revealDestination} className="space-y-8">
         {SETTINGS_TABS.filter((tab) => tab.id !== activeTab).map((tab) => (
           <div
             key={tab.id}
@@ -551,7 +508,7 @@ export default function SettingsPage() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => selectSettingsTab(tab.id)}
+                onClick={() => selectSettingsTab(tab)}
                 className="group min-h-24 rounded-xl border border-linen-400 bg-linen-100 p-4 text-left transition-colors hover:border-clay-300 hover:bg-[var(--color-primary-soft)]"
               >
                 <span className="block text-sm font-semibold text-ink-700 group-hover:text-semantic-primary">{tab.label}</span>
@@ -1394,15 +1351,13 @@ function FreshserviceOAuthSetup({
   );
 }
 
-// ═══ Reusable Section Wrapper ════════════════════════════════
-
 function SettingsTabPanel({ tab, children }: { tab: SettingsTabId; children: React.ReactNode }) {
   return (
     <div
       id={`settings-panel-${tab}`}
       role="tabpanel"
       aria-labelledby={`settings-tab-${tab}`}
-      className="scroll-mt-36 space-y-8 [&_:is(button,input,select,textarea,a)]:scroll-mt-44 [&_:is(button,input,select,textarea,a)]:scroll-mb-32 sm:[&_:is(button,input,select,textarea,a)]:scroll-mt-36 sm:[&_:is(button,input,select,textarea,a)]:scroll-mb-24"
+      className="scroll-mt-(--settings-offset) space-y-8 [&_:is(button,input,select,textarea,summary,a)]:scroll-mt-(--settings-offset) [&_:is(button,input,select,textarea,summary,a)]:scroll-mb-32 sm:[&_:is(button,input,select,textarea,summary,a)]:scroll-mb-24"
     >
       {children}
     </div>
@@ -1411,7 +1366,7 @@ function SettingsTabPanel({ tab, children }: { tab: SettingsTabId; children: Rea
 
 function SettingsSection({ id, title, subtitle, children }: { id?: string; title: string; subtitle?: string; children: React.ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-44 space-y-5 rounded-2xl sm:scroll-mt-36 border border-linen-400 bg-linen-50 p-5 shadow-sm sm:p-6">
+    <section id={id} className="scroll-mt-(--settings-offset) space-y-5 rounded-2xl border border-linen-400 bg-linen-50 p-5 shadow-sm sm:p-6">
       <div className="border-b border-linen-300 pb-4">
         <h2 className="text-lg font-semibold tracking-[-0.01em] text-ink-700">{title}</h2>
         {subtitle && <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-500">{subtitle}</p>}
@@ -1614,6 +1569,7 @@ function InfoTile({ label, value, mono }: { label: string; value: string; mono?:
 
 function ExternalDirectory() {
   const searchRef = useRef<HTMLInputElement>(null);
+  const filtersRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLParagraphElement>(null);
   const directoryRefresh = useDirectoryRefresh();
   const [searchInput, setSearchInput] = useState("");
@@ -1638,7 +1594,8 @@ function ExternalDirectory() {
   function changePage(nextOffset: number) {
     setOffset(nextOffset);
     resultsRef.current?.focus({ preventScroll: true });
-    resultsRef.current?.scrollIntoView({ block: "start" });
+    filtersRef.current?.scrollIntoView({ block: "start" });
+    resultsRef.current?.scrollIntoView({ block: "nearest" });
   }
 
   const selectUserType = (nextType: "" | "agent" | "requester") => {
@@ -1689,7 +1646,7 @@ function ExternalDirectory() {
             setOffset(0);
           }}
         />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-linen-300 pt-3">
+        <div ref={filtersRef} className="flex scroll-mt-[calc(var(--settings-offset)-0.75rem)] flex-wrap items-center justify-between gap-3 border-t border-linen-300 pt-3">
           <div role="group" className="flex flex-auto flex-wrap gap-1 rounded-xl bg-linen-100 p-1 sm:flex-none" aria-label="Filter directory by identity type">
             {([
               ["", "All identities"],
@@ -1734,7 +1691,7 @@ function ExternalDirectory() {
         role="status"
         aria-atomic="true"
         tabIndex={-1}
-        className="scroll-mt-44 rounded text-sm font-medium tabular-nums text-ink-600"
+        className="scroll-mb-8 rounded text-sm font-medium tabular-nums text-ink-600"
       >
         {directoryQuery.isLoading || correctingPage
           ? "Loading directory…"
