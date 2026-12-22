@@ -60,3 +60,25 @@ test("work notes preserve the full trimmed Unicode text within the API limit", (
   }
   assert.equal(timeEntryDraft({ ...draft, description: "a\0b" }).entry, null);
 });
+
+test("only a saved ID and an exact match to this author’s draft confirm a time entry", () => {
+  const { matchesTimeEntry } = loadPureTs("time-entry.ts");
+  const input = timeEntryDraft(draft).entry;
+  const receipt = { id: 42, user_id: "agent-1", ticket_id: "T1", minutes: 15, description: "Tested access" };
+  for (const id of [42, "42", 0, -1, 1.5, NaN, Infinity, undefined]) {
+    for (const user_id of ["agent-1", "agent-2"]) {
+      for (const ticket_id of ["T1", "T2"]) {
+        for (const description of [receipt.description, "Tested access again"]) {
+          for (const minutes of [15, 30]) {
+            const candidate = { id, user_id, ticket_id, minutes, description };
+            const exact = Object.keys(receipt).every(key => receipt[key] === candidate[key]);
+            assert.equal(matchesTimeEntry(candidate, input, "agent-1"), exact);
+          }
+        }
+      }
+    }
+  }
+  for (const result of [null, undefined, {}, "", [], true]) {
+    assert.equal(matchesTimeEntry(result, input, "agent-1"), false);
+  }
+});

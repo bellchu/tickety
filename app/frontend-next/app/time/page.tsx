@@ -5,15 +5,24 @@ import { useDebounce } from "use-debounce";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Clock3, Plus, Ticket as TicketIcon, Timer } from "lucide-react";
 import { Alert, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
+import { TimeSaveReview } from "@/components/time/TimeSaveReview";
 import { TimeReportFilter } from "@/components/time/TimeReportFilter";
 import { SearchField } from "@/components/ui/SearchField";
-import { api } from "@/lib/api";
+import { api, APIError } from "@/lib/api";
 import { ticketSearchState } from "@/lib/ticket-search";
-import { formatDuration, refreshTimeReports, timeEntryDraft, timeReportKey } from "@/lib/time-entry";
+import { formatDuration, matchesTimeEntry, refreshTimeReports, timeEntryDraft, timeEntryPageKey, timeReportKey, type TimeEntryInput } from "@/lib/time-entry";
 import { formatLocalDateTime, resolvedLocalTimeZone } from "@/lib/date-time";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
 const TIME_ENTRY_PAGE_SIZE = 25;
+
+function rejectedTimeEntry(error: unknown) {
+  return error instanceof APIError && error.status >= 400 && error.status < 500 && error.status !== 408;
+}
+
+function focusRejection(element: HTMLDivElement | null) {
+  element?.focus();
+}
 
 function formatDate(value: string | null) {
   return formatLocalDateTime(value, { dateStyle: "medium" });
@@ -37,7 +46,7 @@ export default function TimePage() {
     enabled: meQuery.isSuccess,
   });
   const entriesQuery = useQuery({
-    queryKey: [...timeReportKey(ticketFilter), "entries", selfUserId, TIME_ENTRY_PAGE_SIZE, entryOffset],
+    queryKey: timeEntryPageKey(ticketFilter, selfUserId, TIME_ENTRY_PAGE_SIZE, entryOffset),
     queryFn: () => api.getTimeEntries({
       ...reportScope,
       limit: TIME_ENTRY_PAGE_SIZE,
@@ -49,14 +58,28 @@ export default function TimePage() {
     queryKey: ["tickets", "time-picker"],
     queryFn: ({ signal }) => api.getTicketsPage({ sort: "updated", limit: 100, signal }),
   });
+  const author = meQuery.data?.id;
   const createMutation = useMutation({
-    mutationFn: ({ ticketId, description, minutes }: TimeEntryInput) => api.createTimeEntry(ticketId, description, minutes),
+    retry: false,
+    mutationFn: async (input: TimeEntryInput) => {
+      if (!author) throw new Error("Session unavailable");
+      const receipt = await api.createTimeEntry(input.ticketId, input.description, input.minutes);
+      if (!matchesTimeEntry(receipt, input, author)) throw new Error("Save not confirmed");
+      return receipt;
+    },
+    onError: (error, input) => {
+      if (!rejectedTimeEntry(error)) void refreshTimeReports(queryClient, input.ticketId);
+    },
     onSuccess: entry => {
       void refreshTimeReports(queryClient, entry.ticket_id);
       if (!ticketFilter || ticketFilter === entry.ticket_id) setEntryOffset(0);
       setFormOpen(false);
     },
   });
+  const closeForm = () => {
+    createMutation.reset();
+    setFormOpen(false);
+  };
   const openForm = () => {
     createMutation.reset();
     setFormOpen(true);
@@ -80,7 +103,7 @@ export default function TimePage() {
 
   return (
     <PageFrame>
-      <PageHeader eyebrow="Work accounting" icon={<Clock3 className="h-4 w-4" />} title="My time" description="Log work and review your time by ticket." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={openForm}>Log time</Button>} />
+      <PageHeader eyebrow="Work accounting" icon={<Clock3 className="h-4 w-4" />} title="My time" description="Log work and review your time by ticket." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={openForm} disabled={!author}>Log time</Button>} />
 
       <TimeReportFilter
         recorded={createMutation.data}
@@ -123,7 +146,7 @@ export default function TimePage() {
               : "No entries in the current view"}
           </p>
         </div>
-        {entriesQuery.isLoading ? <div className="space-y-3 p-5" aria-label="Loading time entries">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div> : entriesQuery.isError ? <ErrorState className="m-5" title="Time entries could not be loaded" description="The current filter was preserved. Try the request again." onRetry={retryEntries} retrying={entriesQuery.isFetching} /> : entries.length === 0 ? <EmptyState className="m-5" icon={<Clock3 className="h-5 w-5" />} title={ticketFilter ? "No time recorded for this ticket" : "No time entries yet"} description={ticketFilter ? "Select another ticket or add the first entry for this work item." : "Log work as it happens to keep reporting accurate."} action={<Button onClick={openForm}>Log time</Button>} /> : <>
+        {entriesQuery.isLoading ? <div className="space-y-3 p-5" aria-label="Loading time entries">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div> : entriesQuery.isError ? <ErrorState className="m-5" title="Time entries could not be loaded" description="The current filter was preserved. Try the request again." onRetry={retryEntries} retrying={entriesQuery.isFetching} /> : entries.length === 0 ? <EmptyState className="m-5" icon={<Clock3 className="h-5 w-5" />} title={ticketFilter ? "No time recorded for this ticket" : "No time entries yet"} description={ticketFilter ? "Select another ticket or add the first entry for this work item." : "Log work as it happens to keep reporting accurate."} action={<Button onClick={openForm} disabled={!author}>Log time</Button>} /> : <>
           <div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">{entries.map((entry) => <DataListCard key={entry.id}><div className="flex min-w-0 items-start justify-between gap-4"><div className="min-w-0 flex-1"><ListText text={entry.description} lines={3} className="text-sm font-semibold leading-5 text-ink-700" /><ListText text={`Ticket ${entry.ticket_id.slice(0, 8)} · ${entry.user_name || entry.user_id}`} lines={2} className="mt-1 text-xs text-ink-500" /></div><span className="shrink-0 text-sm font-semibold tabular-nums text-ink-700">{formatDuration(entry.minutes)}</span></div><p className="mt-3 border-t border-linen-300 pt-3 text-xs text-ink-400">{formatDate(entry.entry_date)}</p></DataListCard>)}</div>
           <DataTableViewport label="Recorded time entries" className="hidden md:block"><DataTable className="min-w-[640px]"><colgroup><col className="w-[46%]" /><col className="w-[24%]" /><col className="w-[14%]" /><col className="w-[16%]" /></colgroup><thead className="bg-linen-100 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-400"><tr><th scope="col" className="px-5 py-3">Work item</th><th scope="col" className="px-4 py-3">Contributor</th><th scope="col" className="px-4 py-3 text-right">Duration</th><th scope="col" className="px-5 py-3">Date</th></tr></thead><tbody className="divide-y divide-linen-300">{entries.map((entry) => <tr key={entry.id} className="hover:bg-linen-100"><td className="px-5 py-4"><ListText text={entry.description} lines={2} className="font-medium leading-5 text-ink-700" /><span className="mt-1 block font-mono text-[11px] font-semibold text-ink-400">Ticket {entry.ticket_id.slice(0, 8)}</span></td><td className="px-4 py-4"><ListText text={entry.user_name || entry.user_id} lines={2} className="text-xs text-ink-500" /></td><td className="px-4 py-4 text-right font-semibold tabular-nums text-ink-700">{formatDuration(entry.minutes)}</td><td className="px-5 py-4 text-xs text-ink-500">{formatDate(entry.entry_date)}</td></tr>)}</tbody></DataTable></DataTableViewport>
           <nav aria-label="Time entry pagination" className="flex flex-col gap-3 border-t border-linen-400 bg-linen-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -135,7 +158,22 @@ export default function TimePage() {
           </nav>
         </>}
       </section>
-      <LogTimeDialog key={formOpen ? "open" : "closed"} open={formOpen} onOpenChange={(open) => { if (!open) createMutation.reset(); setFormOpen(open); }} onSubmit={createMutation.mutate} pending={createMutation.isPending} error={createMutation.error} />
+      {formOpen && author && <LogTimeDialog
+        onClose={closeForm}
+        onSubmit={createMutation.mutate}
+        pending={createMutation.isPending}
+        error={createMutation.error}
+        review={createMutation.isError && !rejectedTimeEntry(createMutation.error) && (
+          <TimeSaveReview
+            draft={createMutation.variables}
+            author={author}
+            reportUserId={selfUserId}
+            limit={TIME_ENTRY_PAGE_SIZE}
+            onEdit={createMutation.reset}
+            onDiscard={closeForm}
+          />
+        )}
+      />}
     </PageFrame>
   );
 }
@@ -158,17 +196,15 @@ function Metric({ label, value, detail, icon, loading }: { label: string; value:
   );
 }
 
-type TimeEntryInput = NonNullable<ReturnType<typeof timeEntryDraft>["entry"]>;
-
 interface LogTimeDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  review: React.ReactNode;
+  onClose: () => void;
   onSubmit: (entry: TimeEntryInput) => void;
   pending: boolean;
-  error: unknown;
+  error: Error | null;
 }
 
-function LogTimeDialog({ open, onOpenChange, onSubmit, pending, error }: LogTimeDialogProps) {
+function LogTimeDialog({ review, onClose, onSubmit, pending, error }: LogTimeDialogProps) {
   const [ticketId, setTicketId] = useState("");
   const [ticketSearch, setTicketSearch] = useState("");
   const [description, setDescription] = useState("");
@@ -183,7 +219,7 @@ function LogTimeDialog({ open, onOpenChange, onSubmit, pending, error }: LogTime
     queryFn: ({ signal }) => api.getTicketsPage({
       search: appliedSearch || undefined, sort: "updated", limit: 25, signal,
     }),
-    enabled: open && search.ready,
+    enabled: !review && search.ready,
   });
   const page = search.ready && ticketQuery.isSuccess ? ticketQuery.data : undefined;
   const tickets = page?.tickets ?? [];
@@ -198,22 +234,22 @@ function LogTimeDialog({ open, onOpenChange, onSubmit, pending, error }: LogTime
     ready: !pending && !searching,
   });
   const invalidTotal = Boolean(durationError && !invalidHours && !invalidMinutes);
-  const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
+  if (review) return review;
 
   return (
     <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
+      open
+      onOpenChange={onClose}
       title="Log time"
       dismissible={!pending}
       closeOnBackdrop={!pending}
       footer={<div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>Cancel</Button>
+        <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
         <Button onClick={() => { if (entry) onSubmit(entry); }} pending={pending} pendingLabel="Recording…" disabled={!entry}>Record time</Button>
       </div>}
     >
       <fieldset disabled={pending} className="min-w-0 space-y-2 sm:space-y-4">
-        {errorMessage && <Alert variant="danger" title="Time was not recorded">{errorMessage}</Alert>}
+        {error && <Alert ref={focusRejection} tabIndex={-1} density="compact" variant="danger" title="Time entry rejected">{error.message}</Alert>}
         <SearchField
           label="Find ticket"
           showLabel

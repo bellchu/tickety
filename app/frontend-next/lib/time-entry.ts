@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Ticket } from "./types";
+import type { Ticket, TimeEntry } from "./types";
 
 export function formatDuration(minutes: number) {
   const hours = Math.floor(minutes / 60);
@@ -46,4 +46,18 @@ export function timeEntryDraft({ tickets, ticketId, description, hours, minutes,
     ? { ticketId: ticket.id, description: note, minutes: totalMinutes }
     : null;
   return { ticket, noteError, durationError, invalidHours, invalidMinutes, totalMinutes, entry };
+}
+
+export type TimeEntryInput = NonNullable<ReturnType<typeof timeEntryDraft>["entry"]>;
+
+export function matchesTimeEntry(entry: TimeEntry, input: TimeEntryInput, author: string) {
+  return Number.isSafeInteger(entry?.id) && entry.id > 0
+    && entry.user_id === author
+    && entry.ticket_id === input.ticketId
+    && entry.description === input.description
+    && entry.minutes === input.minutes;
+}
+
+export function timeEntryPageKey(ticketId: string, userId: string | undefined, limit: number, offset: number) {
+  return [...timeReportKey(ticketId), "entries", userId, limit, offset] as const;
 }
