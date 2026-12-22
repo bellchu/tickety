@@ -6,7 +6,8 @@ import { Link2, Plus, RefreshCw, Search, ShieldCheck, Trash2, Unlink, UserCog, U
 import { Alert, Badge, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, IconButton, ListText, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { canAccessAdministration, isDemoContext } from "@/lib/auth";
-import type { ExternalUserRecord, UserCreateInput, UserExternalIdentityLink, UserOut, UserUpdateInput } from "@/lib/types";
+import { providerSelection } from "@/lib/agent-identity";
+import type { UserCreateInput, UserExternalIdentityLink, UserOut, UserUpdateInput } from "@/lib/types";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
 const ROLES = [
@@ -300,7 +301,24 @@ export default function AgentsPage() {
       </section>
 
       <UserFormDialog open={formOpen || Boolean(editing)} user={editing} demoMode={isDemoMode} onOpenChange={(open) => { if (!open) { setFormOpen(false); setEditing(null); createMutation.reset(); updateMutation.reset(); } }} onSubmit={(payload) => editing ? updateMutation.mutate({ id: editing.id, payload }) : createMutation.mutate(payload)} pending={createMutation.isPending || updateMutation.isPending} error={createMutation.error || updateMutation.error} />
-      <WorkIdentityDialog user={linking} existingLinks={linking ? linksByUser.get(linking.id) || [] : []} allLinks={identityLinksQuery.data || []} onOpenChange={(open) => { if (!open) { setLinking(null); setIdentityMutation.reset(); } }} onSubmit={(externalUserId) => linking && setIdentityMutation.mutate({ userId: linking.id, externalUserId })} onUnlink={(linkId) => linking && deleteIdentityMutation.mutate({ userId: linking.id, linkId })} pending={setIdentityMutation.isPending || deleteIdentityMutation.isPending} error={setIdentityMutation.error || deleteIdentityMutation.error} />
+      {linking && (
+        <WorkIdentityDialog
+          key={linking.id}
+          user={linking}
+          existingLinks={linksByUser.get(linking.id) || []}
+          allLinks={identityLinksQuery.data || []}
+          onOpenChange={(open) => {
+            if (open) return;
+            setLinking(null);
+            setIdentityMutation.reset();
+            deleteIdentityMutation.reset();
+          }}
+          onSubmit={(externalUserId) => setIdentityMutation.mutate({ userId: linking.id, externalUserId })}
+          onUnlink={(linkId) => deleteIdentityMutation.mutate({ userId: linking.id, linkId })}
+          pending={setIdentityMutation.isPending || deleteIdentityMutation.isPending}
+          error={setIdentityMutation.error || deleteIdentityMutation.error}
+        />
+      )}
       <ConfirmDialog open={Boolean(deactivating)} onOpenChange={(open) => { if (!open) { setDeactivating(null); deactivateMutation.reset(); } }} title="Deactivate agent access?" description={<><span>{deactivating?.name ?? "This agent"} will no longer appear in the active roster or receive new assignments. Historical work remains available, and an administrator can reactivate the account later.</span>{deactivateMutation.isError && <span role="alert" className="mt-3 block font-semibold text-semantic-danger">{deactivateMutation.error instanceof Error ? deactivateMutation.error.message : "Deactivation failed. Please try again."}</span>}</>} confirmLabel="Deactivate agent" destructive pending={deactivateMutation.isPending} onConfirm={() => { if (deactivating) deactivateMutation.mutate(deactivating.id); }} />
       <ConfirmDialog open={Boolean(purging)} onOpenChange={(open) => { if (!open) { setPurging(null); purgeMutation.reset(); } }} title="Permanently purge this account?" description={<><span>{purging?.name ?? "This user"} and all sign-in data, SSO links, recognitions, approvals, and time entries owned by the account will be permanently removed. Historical records with optional attribution will remain but will no longer identify this user. This cannot be undone.</span>{purgeMutation.isError && <span role="alert" className="mt-3 block font-semibold text-semantic-danger">{purgeMutation.error instanceof Error ? purgeMutation.error.message : "Account purge failed. Please try again."}</span>}</>} confirmLabel="Permanently purge" destructive pending={purgeMutation.isPending} onConfirm={() => { if (purging) purgeMutation.mutate(purging.id); }} />
     </PageFrame>
@@ -322,32 +340,148 @@ function AgentCard({ user, links, identityState, onLink, onEdit, onDeactivate }:
   return <DataListCard><div className="flex min-w-0 items-start justify-between gap-3"><div className="min-w-0 flex-1"><AgentIdentity user={user} /></div><div className="flex shrink-0 gap-1"><IconButton size="sm" disabled={identityState !== "ready"} aria-label={`Link work identity for ${user.name}`} icon={<Link2 className="h-4 w-4" />} onClick={onLink} /><IconButton size="sm" aria-label={`Edit ${user.name}`} icon={<UserCog className="h-4 w-4" />} onClick={onEdit} /><IconButton size="sm" aria-label={`Deactivate ${user.name}`} icon={<Trash2 className="h-4 w-4" />} onClick={onDeactivate} /></div></div><div className="mt-4 flex flex-wrap items-center gap-2 border-t border-linen-300 pt-3"><Badge variant={roleVariant(user.role)} dot>{user.role}</Badge><Badge>T{user.tier}</Badge><span className="text-xs whitespace-nowrap text-ink-500">{user.impact_points.toLocaleString()} impact</span><ListText text={user.title || "Title not set"} lines={2} className="w-full text-xs text-ink-500 xs:w-auto xs:max-w-[15rem]" /></div><div className="mt-3 border-t border-linen-300 pt-3"><p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">Work identity</p><WorkIdentity links={links} state={identityState} /></div></DataListCard>;
 }
 
-function WorkIdentityDialog({ user, existingLinks, allLinks, onOpenChange, onSubmit, onUnlink, pending, error }: { user: UserOut | null; existingLinks: UserExternalIdentityLink[]; allLinks: UserExternalIdentityLink[]; onOpenChange: (open: boolean) => void; onSubmit: (externalUserId: string) => void; onUnlink: (linkId: number) => void; pending: boolean; error: unknown }) {
-  const [selected, setSelected] = useState(existingLinks[0]?.external_user_id || "");
+function WorkIdentityDialog({
+  user, existingLinks, allLinks, onOpenChange, onSubmit, onUnlink, pending, error,
+}: {
+  user: UserOut;
+  existingLinks: UserExternalIdentityLink[];
+  allLinks: UserExternalIdentityLink[];
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (externalUserId: string) => void;
+  onUnlink: (linkId: number) => void;
+  pending: boolean;
+  error: unknown;
+}) {
+  const [selectedId, setSelectedId] = useState("");
   const [directorySearchInput, setDirectorySearchInput] = useState("");
   const [directorySearch, setDirectorySearch] = useState("");
   useEffect(() => {
     const timer = window.setTimeout(() => setDirectorySearch(directorySearchInput.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [directorySearchInput]);
-  const externalQuery = useQuery({ queryKey: ["external-users", "agent-identity-picker", directorySearch], queryFn: () => api.getExternalUsers({ userType: "agent", search: directorySearch, limit: 200 }), enabled: Boolean(user) });
-  const syncMutation = useMutation({ mutationFn: api.syncExternalUsers, onSuccess: () => void externalQuery.refetch() });
-  const claimedByOther = new Set(allLinks.filter((link) => link.user_id !== user?.id).map((link) => link.external_user_id));
-  const choices = (externalQuery.data?.users || []).filter((external) => external.active && !claimedByOther.has(external.id));
+  const tooLong = Array.from(directorySearchInput.trim()).length > 200;
+  const searchPending = directorySearchInput.trim() !== directorySearch;
+  const externalQuery = useQuery({
+    queryKey: ["external-users", "agent-identity-picker", directorySearch],
+    queryFn: () => api.getExternalUsers({ userType: "agent", search: directorySearch, limit: 200 }),
+    enabled: !tooLong && !searchPending,
+  });
+  const queryClient = useQueryClient();
+  const syncMutation = useMutation({
+    mutationFn: api.syncExternalUsers,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["external-users"] }),
+  });
+  const loading = searchPending || externalQuery.isFetching || syncMutation.isPending;
+  const ready = !tooLong && !loading && externalQuery.isSuccess;
+  const { choices, selected, replacing } = providerSelection(
+    ready ? externalQuery.data.users : [], allLinks, user.id, selectedId,
+  );
   const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
-  return <Dialog key={user?.id || "closed"} open={Boolean(user)} onOpenChange={onOpenChange} title="Link Provider work identity" description={`Map ${user?.name || "this user"} to an explicit provider agent identity. Tickety OPS Tower never guesses this mapping from email.`} dismissible={!pending} closeOnBackdrop={!pending} footer={<><Button variant="secondary" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!selected || pending} pending={pending} pendingLabel="Linking…" onClick={() => onSubmit(selected)}>Link identity</Button></>}>
-    <div className="space-y-4">
-      {errorMessage && <Alert variant="danger" title="Identity was not changed">{errorMessage}</Alert>}
-      {existingLinks.length > 0 && <section><p className="text-xs font-semibold text-ink-600">Current mappings</p><div className="mt-2 space-y-2">{existingLinks.map((link) => <div key={link.id} className="flex items-center justify-between gap-3 rounded-lg border border-linen-300 bg-linen-100 px-3 py-2"><WorkIdentity links={[link]} /><IconButton size="sm" variant="ghost" disabled={pending} aria-label={`Unlink ${link.external_name}`} icon={<Unlink className="h-4 w-4" />} onClick={() => onUnlink(link.id)} /></div>)}</div></section>}
-      <Field label="Search provider agents" hint="Search the full synchronized directory by name, email, or provider ID."><span className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" /><input type="search" className="input-base pl-9" value={directorySearchInput} disabled={pending} onChange={(event) => { setDirectorySearchInput(event.target.value); setSelected(""); }} placeholder="Search provider agents" /></span></Field>
-      <Field label="Provider agent" required><select className="input-base" value={selected} onChange={(event) => setSelected(event.target.value)} disabled={externalQuery.isLoading || pending}><option value="">{externalQuery.isLoading ? "Loading provider agents…" : "Select an agent identity"}</option>{choices.map((external: ExternalUserRecord) => <option key={external.id} value={external.id}>{external.name} · {external.email || external.external_id}</option>)}</select></Field>
-      {externalQuery.isError && <Alert variant="warning" title="Provider agents unavailable">Refresh the directory after confirming the provider integration is healthy.</Alert>}
-      {!externalQuery.isLoading && !externalQuery.isError && choices.length === 0 && <Alert variant="info" title={directorySearch ? "No active unlinked agents match this search" : "No active unlinked provider agents"}>{directorySearch ? "Try another name, email address, or provider ID." : "Refresh the directory to retrieve current provider agents and group memberships."}</Alert>}
-      {externalQuery.data?.has_more && <p className="text-xs leading-5 text-ink-400">More agents match than can be shown at once. Refine the search to find the intended identity.</p>}
-      <Button size="sm" variant="secondary" disabled={pending} leadingIcon={<RefreshCw className="h-3.5 w-3.5" />} pending={syncMutation.isPending} pendingLabel="Refreshing…" onClick={() => syncMutation.mutate()}>Refresh provider directory</Button>
-      {syncMutation.isError && <p className="text-xs text-semantic-danger">{syncMutation.error instanceof Error ? syncMutation.error.message : "Directory refresh failed."}</p>}
-    </div>
-  </Dialog>;
+  return (
+    <Dialog
+      open
+      onOpenChange={onOpenChange}
+      title="Link provider work identity"
+      description={`Choose the provider identity for ${user.name}. This determines which tickets appear in their inbox.`}
+      dismissible={!pending}
+      closeOnBackdrop={!pending}
+      footer={(
+        <>
+          <Button variant="secondary" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button
+            disabled={!selected || pending}
+            pending={pending}
+            pendingLabel="Linking…"
+            onClick={() => selected && onSubmit(selected.id)}
+          >
+            {replacing ? "Replace identity" : "Link identity"}
+          </Button>
+        </>
+      )}
+    >
+      <div className="space-y-4">
+        {errorMessage && <Alert variant="danger" title="Identity was not changed">{errorMessage}</Alert>}
+        {existingLinks.length > 0 && (
+          <section>
+            <p className="text-xs font-semibold text-ink-600">Current mappings</p>
+            <div className="mt-2 space-y-2">
+              {existingLinks.map(link => (
+                <div key={link.id} className="flex items-center justify-between gap-3 rounded-lg border border-linen-300 bg-linen-100 px-3 py-2">
+                  <div className="min-w-0"><WorkIdentity links={[link]} /></div>
+                  <IconButton size="sm" variant="ghost" disabled={pending} aria-label={`Unlink ${link.external_name}`} icon={<Unlink className="h-4 w-4" />} onClick={() => onUnlink(link.id)} />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        <Field label="Search provider agents">
+          <span className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
+            <input
+              type="search"
+              className="input-base input-search min-h-10"
+              value={directorySearchInput}
+              aria-invalid={tooLong}
+              aria-describedby={tooLong ? "provider-search-error" : undefined}
+              disabled={pending}
+              onChange={(event) => {
+                setDirectorySearchInput(event.target.value);
+                setSelectedId("");
+              }}
+              placeholder="Name, email or provider ID"
+            />
+          </span>
+        </Field>
+        {tooLong && <p id="provider-search-error" role="alert" className="text-xs text-semantic-danger">Use 200 characters or fewer to search.</p>}
+        <Field label="Provider agent" required>
+          <select
+            className="input-base min-h-10"
+            value={selected?.id ?? ""}
+            onChange={(event) => setSelectedId(event.target.value)}
+            disabled={!choices.length || pending}
+          >
+            <option value="">{loading && !tooLong ? "Loading provider agents…" : "Select an agent identity"}</option>
+            {choices.map(external => (
+              <option key={external.id} value={external.id}>{external.name} · {external.email || external.external_id}</option>
+            ))}
+          </select>
+        </Field>
+        {selected && (
+          <div role="status" className="rounded-lg border border-linen-300 bg-linen-100 p-3 text-sm text-ink-600 [overflow-wrap:anywhere]">
+            <p className="font-semibold text-ink-700">{selected.name} · {selected.provider} #{selected.external_id}</p>
+            {selected.email && <p>{selected.email}</p>}
+            {replacing && <p className="mt-2 font-medium">This will replace {replacing.external_name} for {user.name}.</p>}
+          </div>
+        )}
+        {!tooLong && !loading && externalQuery.isError && (
+          <Alert variant="warning" title="Provider agents unavailable" action={<Button size="sm" variant="secondary" onClick={() => void externalQuery.refetch()}>Retry search</Button>}>
+            The provider directory could not be loaded.
+          </Alert>
+        )}
+        {ready && !choices.length && (
+          <Alert variant="info" title={directorySearch ? "No active unlinked agents match this search" : "No active unlinked provider agents"}>
+            {directorySearch ? "Try another name, email address, or provider ID." : "Refresh the directory to retrieve current provider agents and group memberships."}
+          </Alert>
+        )}
+        {ready && externalQuery.data?.has_more && <p className="text-xs leading-5 text-ink-400">More agents match than can be shown at once. Refine the search to find the intended identity.</p>}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={pending}
+          leadingIcon={<RefreshCw className="h-3.5 w-3.5" />}
+          pending={syncMutation.isPending}
+          pendingLabel="Refreshing…"
+          onClick={() => {
+            setSelectedId("");
+            syncMutation.mutate();
+          }}
+        >
+          Refresh provider directory
+        </Button>
+        {syncMutation.isError && <p role="alert" className="text-xs text-semantic-danger">{syncMutation.error instanceof Error ? syncMutation.error.message : "Directory refresh failed."}</p>}
+      </div>
+    </Dialog>
+  );
 }
 
 function UserFormDialog({ open, user, demoMode, onOpenChange, onSubmit, pending, error }: { open: boolean; user: UserOut | null; demoMode: boolean; onOpenChange: (open: boolean) => void; onSubmit: (payload: UserCreateInput) => void; pending: boolean; error: unknown }) {
