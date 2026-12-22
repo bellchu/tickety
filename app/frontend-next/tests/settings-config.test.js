@@ -3,8 +3,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { loadPureTs } = require("./helpers/load-pure-ts");
+const { loadPureTs, loadComponentTs } = require("./helpers/load-pure-ts");
 const { configColorClass, ticketOption, initialOption, optionColors } = loadPureTs("ticket-option.ts");
+const { descendants } = require("./helpers/react-tree");
 const creator = fs.readFileSync(path.join(__dirname, "..", "components/settings/TicketOptionCreator.tsx"), "utf8");
 const options = [{ name: "Waiting", sort_order: 7 }, { name: "Other", sort_order: 1 }];
 const valid = { ...initialOption, name: "  P_1-A  ", label: " Test " };
@@ -80,23 +81,120 @@ test("priority hours are optional and invalid numeric drafts never become a glob
 test("taxonomy requests expose loading, retry, empty, mutation error, and confirmed deletion states", () => {
   for (const marker of [
     "Loading ticket statuses",
-    "Ticket statuses could not be loaded",
     "No local ticket statuses configured",
-    "Status could not be removed",
+    "No local ticket priorities configured",
+    "Ticket statuses could not be loaded",
     "Loading ticket priorities",
     "Ticket priorities could not be loaded",
-    "No local ticket priorities configured",
-    "Priority could not be removed",
   ]) {
     assert.match(settings, new RegExp(marker));
   }
-  assert.match(settings, /title="Remove ticket status\?"/);
-  assert.match(settings, /title="Remove ticket priority\?"/);
-  assert.match(settings, /aria-label=\{`Remove status \$\{status\.label\}`\}/);
-  assert.match(settings, /aria-label=\{`Remove priority \$\{priority\.label\}`\}/);
   assert.match(creator, /grid grid-cols-1 gap-4 sm:grid-cols-2/);
   assert.match(creator, /Couldn’t confirm the new/);
   assert.match(creator, /error.status === 409/);
   assert.match(creator, /initialFocusRef=\{nameRef\}/);
-  assert.match(creator, /returnFocusRef=\{trigger\}/);
+  assert.match(creator, /returnFocusRef=\{returnFocusRef\}/);
+});
+
+function listFixture(kind, remove, latest) {
+  const state = [];
+  let index;
+  const reads = [];
+  const { TicketOptionList, useOptionRemoval } = loadComponentTs("settings/TicketOptionList.tsx", {
+    react: {
+      useRef: current => ({ current }),
+      useState: initial => {
+        const slot = index++;
+        return [state[slot] ?? initial, value => { state[slot] = value; }];
+      },
+    },
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    "lucide-react": require("lucide-react"),
+    "@tanstack/react-query": {
+      useMutation: options => ({ mutateAsync: options.mutationFn, reset() {} }),
+      useQueryClient: () => ({
+        invalidateQueries: ({ queryKey }) => { reads.push(queryKey); },
+        getQueryData: () => latest,
+      }),
+    },
+    "@/lib/api": { APIError: Error, api: kind === "status" ? { deleteStatusConfig: remove } : { deletePriorityConfig: remove } },
+    "@/lib/ticket-option": { configColorClass },
+    "@/lib/utils": { cn: require("clsx").clsx },
+    "@/components/ui": { Button: "button", IconButton: "icon", ConfirmDialog: "confirm" },
+    "./TicketOptionCreator": { OptionDialog: "dialog" },
+  });
+  function List({ items }) {
+    const removal = useOptionRemoval(kind);
+    return require("react").createElement(TicketOptionList, { items, creation: { kind }, removal, emptyTitle: "No choices", emptyDescription: "Import available" });
+  }
+  return {
+    reads,
+    render(items) {
+      index = 0;
+      const list = List({ items });
+      const tree = list.type(list.props);
+      return {
+        removal: list.props.removal,
+        buttons: descendants(tree, "icon").map(node => node.props),
+        confirm: descendants(tree, "confirm")[0].props,
+        messages: descendants(tree, "p").map(node => node.props.children),
+      };
+    },
+  };
+}
+
+test("choices sharing a label identify the selected key and require confirmation for exactly one id", async () => {
+  const items = [{ id: 4, name: "early", label: "Shared" }, { id: 1, name: "late", label: "Shared" }];
+  for (const kind of ["status", "priority"]) {
+    for (const [index, item] of items.entries()) {
+      const writes = [];
+      const { render, reads } = listFixture(kind, id => writes.push(id));
+      const button = render(items).buttons[index];
+      assert.equal(button["aria-label"], `Remove ${kind} Shared (${item.name})`);
+      button.onClick({ currentTarget: {} });
+      const { confirm } = render(items);
+      assert.ok(confirm.open && confirm.destructive);
+      assert.equal(confirm.title, `Remove ticket ${kind}?`);
+      assert.equal(descendants(confirm.description, "strong")[0].props.children, item.label);
+      assert.ok(descendants(confirm.description, "span").some(node => node.props.children === item.name));
+      assert.match(confirm.failureMessage, /Try again/);
+      confirm.onOpenChange(false);
+      assert.equal(render(items).confirm.open, false);
+      assert.deepEqual(writes, []);
+      button.onClick({ currentTarget: {} });
+      await render(items).confirm.onConfirm();
+      assert.deepEqual(writes, [item.id]);
+      assert.deepEqual(reads, [[kind + "-config"]]);
+      assert.equal(render(items).confirm.open, false);
+      assert.deepEqual(render([]).messages.slice(-2), ["No choices", "Import available"]);
+    }
+  }
+});
+
+test("removed or changed choices cannot be deleted from an outdated confirmation", async () => {
+  const original = { id: 2, name: "key", label: "Label" };
+  for (const change of [null, { id: 8 }, { name: "replaced" }, { label: "renamed" }]) {
+    const { render } = listFixture("status", () => assert.fail("Unexpected delete"));
+    render([original]).buttons[0].onClick({ currentTarget: {} });
+    await render(change ? [{ ...original, ...change }] : []).confirm.onConfirm();
+    assert.equal(render([]).confirm.open, false);
+    assert.ok(render([]).messages.some(value => typeof value === "string" && value.includes("list changed")));
+  }
+});
+
+test("uncertain deletes reconcile against a fresh list without repeating a write or bypassing denied access", async () => {
+  const item = { id: 7, name: "urgent", label: "Urgent" };
+  for (const status of [401, 403, 404, 503]) {
+    for (const latest of [undefined, [], [item]]) {
+      const writes = [];
+      const failure = Object.assign(new Error("delete failed"), { status });
+      const { reads, render } = listFixture("priority", id => { writes.push(id); throw failure; }, latest);
+      const { removal } = render([item]);
+      const denied = [401, 403].includes(status);
+      if (denied || !latest || latest.length) await assert.rejects(removal.mutateAsync(item), failure);
+      else assert.equal(await removal.mutateAsync(item), "absent");
+      assert.deepEqual(reads, denied ? [] : [["priority-config"]]);
+      assert.deepEqual(writes, [7]);
+    }
+  }
 });

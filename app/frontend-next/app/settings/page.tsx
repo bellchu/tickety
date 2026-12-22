@@ -11,22 +11,20 @@ import { SETTINGS_TABS, settingsKeyboardTab, settingsTabFromHash, type SettingsT
 import { canAccessAdministration, canAccessProtectedIntelligence, isDemoAdministrationContext } from "@/lib/auth";
 import {
   Settings as SettingsType,
-  TicketPriorityConfig,
-  TicketStatusConfig,
   BuildInfo,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   Settings as SettingsIcon, RefreshCw, CheckCircle2,
-  Users, Zap, Trash2, ShieldCheck, Activity,
+  Users, Zap, ShieldCheck, Activity,
   Link2, SlidersHorizontal,
   Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
 import { MODEL_PROVIDERS, modelProviderId, switchModelProvider, validModelId, type ModelChoices } from "@/lib/model-options";
 import { OrganizationFields } from "@/components/settings/OrganizationFields";
 import { organizationErrors, organizationFields } from "@/lib/organization-settings";
-import { TicketOptionCreator, useOptionCreation } from "@/components/settings/TicketOptionCreator";
-import { configColorClass } from "@/lib/ticket-option";
+import { useOptionCreation } from "@/components/settings/TicketOptionCreator";
+import { TicketOptionList, useOptionRemoval } from "@/components/settings/TicketOptionList";
 import { CategorySettings } from "@/components/settings/CategorySettings";
 import { NotificationSettings } from "@/components/settings/NotificationSettings";
 import { ProviderChoices } from "@/components/settings/ProviderChoices";
@@ -37,7 +35,7 @@ import { DirectoryRefreshNotice, useDirectoryRefresh } from "@/components/admin/
 import { AtlassianConnectionTest, useAtlassianTest } from "@/components/settings/AtlassianConnectionTest";
 import { AtlassianSyncPanel } from "@/components/settings/AtlassianSyncPanel";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
-import { Alert, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, ErrorState, IconButton, ListText, Skeleton } from "@/components/ui";
+import { Alert, Button, DataListCard, DataTable, DataTableViewport, ErrorState, ListText, Skeleton } from "@/components/ui";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
 const PROVIDER_OPTIONS = [
@@ -1532,7 +1530,6 @@ function ToggleRow({ label, desc, value, onChange, disabled = false }: { label: 
 }
 
 function StatusConfigSection({ canManage }: { canManage: boolean }) {
-  const queryClient = useQueryClient();
   const statusQuery = useQuery({
     queryKey: ["status-config"],
     queryFn: api.getStatusConfig,
@@ -1541,17 +1538,7 @@ function StatusConfigSection({ canManage }: { canManage: boolean }) {
   });
   const statuses = statusQuery.data;
   const createMut = useOptionCreation("status");
-  const [deleting, setDeleting] = useState<TicketStatusConfig | null>(null);
-
-  const deleteMut = useMutation({
-    mutationFn: (id: number) => api.deleteStatusConfig(id),
-    onSuccess: () => {
-      setDeleting(null);
-      void queryClient.invalidateQueries({ queryKey: ["status-config"] });
-    },
-    onError: () => setDeleting(null),
-  });
-
+  const deleteMut = useOptionRemoval("status");
   const accessDenied = !canManage || [statusQuery.error, createMut.error, deleteMut.error].some(isConfigurationAccessError);
 
   const retryAccess = async () => {
@@ -1563,107 +1550,43 @@ function StatusConfigSection({ canManage }: { canManage: boolean }) {
   };
 
   return (
-    <>
-      <SettingsSection title="Ticket statuses" subtitle="Define the ordered lifecycle choices used by ticket workflows. Tickets store the internal value and show the display label.">
-        {accessDenied ? (
-          <ErrorState
-            density="compact"
-            title="Status configuration access could not be verified"
-            description="Status values and write controls are hidden until administrator access is confirmed."
-            actionLabel="Recheck access"
-            onRetry={canManage ? retryAccess : undefined}
-            retrying={statusQuery.isFetching}
-          />
-        ) : statusQuery.isLoading ? (
-          <div className="space-y-2" aria-busy="true" aria-label="Loading ticket statuses">
-            {[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full" />)}
-          </div>
-        ) : statusQuery.isError ? (
-          <ErrorState
-            density="compact"
-            title="Ticket statuses could not be loaded"
-            description="No lifecycle values are being shown or changed."
-            actionLabel="Retry statuses"
-            onRetry={() => void statusQuery.refetch()}
-            retrying={statusQuery.isFetching}
-          />
-        ) : (
-          <div className="space-y-4">
-            {deleteMut.isError && (
-              <Alert variant="danger" title="Status could not be removed">
-                {configErrorMessage(deleteMut.error, "The status remains available.")}
-              </Alert>
-            )}
-
-            {statuses && statuses.length > 0 ? (
-              <ol className="max-h-[30rem] space-y-2 overflow-y-auto pr-1" aria-label="Configured ticket statuses">
-                {statuses.map((status) => {
-                  const invalidLifecycle = status.is_open && status.is_terminal;
-                  const lifecycleLabel = invalidLifecycle
-                    ? "Invalid lifecycle"
-                    : status.is_terminal
-                      ? "Terminal"
-                      : status.is_open
-                        ? "Open"
-                        : "Inactive";
-                  return (
-                    <li key={status.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-xl border border-linen-400 bg-linen-50 px-3 py-3">
-                      <div className="flex min-w-0 items-start gap-3">
-                        <span className={cn("mt-1 h-3 w-3 shrink-0 rounded-full", configColorClass(status.color))} aria-hidden="true" />
-                        <div className="min-w-0">
-                          <p className="break-words text-sm font-semibold text-ink-700 [overflow-wrap:anywhere]">{status.label}</p>
-                          <p className="mt-0.5 break-all font-mono text-[11px] text-ink-400">{status.name}</p>
-                          <span className={cn(
-                            "mt-2 inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold",
-                            invalidLifecycle
-                              ? "border-rust-400/40 bg-[var(--color-danger-soft)] text-rust-600"
-                              : status.is_open
-                                ? "border-moss-500/30 bg-[var(--color-success-soft)] text-moss-600"
-                                : "border-linen-400 bg-linen-200 text-ink-500",
-                          )}>
-                            {lifecycleLabel}
-                          </span>
-                        </div>
-                      </div>
-                      <IconButton
-                        icon={<Trash2 className="h-4 w-4" />}
-                        aria-label={`Remove status ${status.label}`}
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => { deleteMut.reset(); setDeleting(status); }}
-                      />
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <div className="rounded-xl border border-dashed border-linen-400 bg-linen-50 px-4 py-6 text-center">
-                <p className="text-sm font-semibold text-ink-700">No local ticket statuses configured</p>
-                <p className="mt-1 text-xs leading-5 text-ink-500">Provider-imported status values can still be displayed. Add a local lifecycle value only for Tickety-managed demo tickets and policy.</p>
-              </div>
-            )}
-
-            <TicketOptionCreator items={statuses ?? []} creation={createMut} />
-          </div>
-        )}
-      </SettingsSection>
-
-      <ConfirmDialog
-        open={canManage && !accessDenied && Boolean(deleting)}
-        onOpenChange={(open) => { if (!open) { setDeleting(null); deleteMut.reset(); } }}
-        title="Remove ticket status?"
-        description={<>The option <strong>{deleting?.label}</strong> will be removed from future ticket choices. Tickets that already store this internal value are not rewritten.</>}
-        confirmLabel="Remove status"
-        destructive
-        pending={deleteMut.isPending}
-        onConfirm={() => { if (canManage && !accessDenied && deleting) deleteMut.mutate(deleting.id); }}
-      />
-    </>
+    <SettingsSection title="Ticket statuses" subtitle="Define the ordered lifecycle choices used by ticket workflows. Tickets store the internal value and show the display label.">
+      {accessDenied ? (
+        <ErrorState
+          density="compact"
+          title="Status configuration access could not be verified"
+          description="Status values and write controls are hidden until administrator access is confirmed."
+          actionLabel="Recheck access"
+          onRetry={canManage ? retryAccess : undefined}
+          retrying={statusQuery.isFetching}
+        />
+      ) : statusQuery.isLoading ? (
+        <div className="space-y-2" aria-busy="true" aria-label="Loading ticket statuses">
+          {[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full" />)}
+        </div>
+      ) : statusQuery.isError ? (
+        <ErrorState
+          density="compact"
+          title="Ticket statuses could not be loaded"
+          description="No lifecycle values are being shown or changed."
+          actionLabel="Retry statuses"
+          onRetry={() => void statusQuery.refetch()}
+          retrying={statusQuery.isFetching}
+        />
+      ) : (
+        <TicketOptionList
+          items={statuses ?? []}
+          creation={createMut}
+          removal={deleteMut}
+          emptyTitle="No local ticket statuses configured"
+          emptyDescription="Provider-imported status values can still be displayed. Add local choices for Tickety-managed demo tickets and workflows."
+        />
+      )}
+    </SettingsSection>
   );
 }
 
 function PriorityConfigSection({ canManage }: { canManage: boolean }) {
-  const queryClient = useQueryClient();
   const priorityQuery = useQuery({
     queryKey: ["priority-config"],
     queryFn: api.getPriorityConfig,
@@ -1672,17 +1595,7 @@ function PriorityConfigSection({ canManage }: { canManage: boolean }) {
   });
   const priorities = priorityQuery.data;
   const createMut = useOptionCreation("priority");
-  const [deleting, setDeleting] = useState<TicketPriorityConfig | null>(null);
-
-  const deleteMut = useMutation({
-    mutationFn: (id: number) => api.deletePriorityConfig(id),
-    onSuccess: () => {
-      setDeleting(null);
-      void queryClient.invalidateQueries({ queryKey: ["priority-config"] });
-    },
-    onError: () => setDeleting(null),
-  });
-
+  const deleteMut = useOptionRemoval("priority");
   const accessDenied = !canManage || [priorityQuery.error, createMut.error, deleteMut.error].some(isConfigurationAccessError);
 
   const retryAccess = async () => {
@@ -1694,87 +1607,38 @@ function PriorityConfigSection({ canManage }: { canManage: boolean }) {
   };
 
   return (
-    <>
-      <SettingsSection title="Ticket priorities" subtitle="Define ordered urgency levels for ticket workflows. Lower weights take precedence. An optional SLA overrides the global target.">
-        {accessDenied ? (
-          <ErrorState
-            density="compact"
-            title="Priority configuration access could not be verified"
-            description="Priority values and write controls are hidden until administrator access is confirmed."
-            actionLabel="Recheck access"
-            onRetry={canManage ? retryAccess : undefined}
-            retrying={priorityQuery.isFetching}
-          />
-        ) : priorityQuery.isLoading ? (
-          <div className="space-y-2" aria-busy="true" aria-label="Loading ticket priorities">
-            {[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full" />)}
-          </div>
-        ) : priorityQuery.isError ? (
-          <ErrorState
-            density="compact"
-            title="Ticket priorities could not be loaded"
-            description="No urgency values are being shown or changed."
-            actionLabel="Retry priorities"
-            onRetry={() => void priorityQuery.refetch()}
-            retrying={priorityQuery.isFetching}
-          />
-        ) : (
-          <div className="space-y-4">
-            {deleteMut.isError && (
-              <Alert variant="danger" title="Priority could not be removed">
-                {configErrorMessage(deleteMut.error, "The priority remains available.")}
-              </Alert>
-            )}
-
-            {priorities && priorities.length > 0 ? (
-              <ol className="max-h-[30rem] space-y-2 overflow-y-auto pr-1" aria-label="Configured ticket priorities">
-                {priorities.map((priority) => (
-                  <li key={priority.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-xl border border-linen-400 bg-linen-50 px-3 py-3">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <span className={cn("mt-1 h-3 w-3 shrink-0 rounded-full", configColorClass(priority.color))} aria-hidden="true" />
-                      <div className="min-w-0">
-                        <p className="break-words text-sm font-semibold text-ink-700 [overflow-wrap:anywhere]">{priority.label}</p>
-                        <p className="mt-0.5 break-all font-mono text-[11px] text-ink-400">{priority.name}</p>
-                        <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-medium text-ink-500">
-                          <span className="rounded-full border border-linen-400 bg-linen-100 px-2 py-0.5">
-                            {priority.sla_hours != null ? `${priority.sla_hours}h SLA` : "Global SLA"}
-                          </span>
-                          <span className="rounded-full border border-linen-400 bg-linen-100 px-2 py-0.5">Queue weight {priority.weight}</span>
-                        </div>
-                      </div>
-                    </div>
-                    <IconButton
-                      icon={<Trash2 className="h-4 w-4" />}
-                      aria-label={`Remove priority ${priority.label}`}
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => { deleteMut.reset(); setDeleting(priority); }}
-                    />
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <div className="rounded-xl border border-dashed border-linen-400 bg-linen-50 px-4 py-6 text-center">
-                <p className="text-sm font-semibold text-ink-700">No local ticket priorities configured</p>
-                <p className="mt-1 text-xs leading-5 text-ink-500">Provider-imported priority values can still be displayed. Add a local urgency value only for Tickety-managed demo tickets and queue policy.</p>
-              </div>
-            )}
-
-            <TicketOptionCreator items={priorities ?? []} creation={createMut} />
-          </div>
-        )}
-      </SettingsSection>
-
-      <ConfirmDialog
-        open={canManage && !accessDenied && Boolean(deleting)}
-        onOpenChange={(open) => { if (!open) { setDeleting(null); deleteMut.reset(); } }}
-        title="Remove ticket priority?"
-        description={<>The option <strong>{deleting?.label}</strong> will be removed from future ticket choices. Tickets that already store this internal value are not rewritten.</>}
-        confirmLabel="Remove priority"
-        destructive
-        pending={deleteMut.isPending}
-        onConfirm={() => { if (canManage && !accessDenied && deleting) deleteMut.mutate(deleting.id); }}
-      />
-    </>
+    <SettingsSection title="Ticket priorities" subtitle="Define ordered urgency levels for ticket workflows. Lower weights take precedence. An optional SLA overrides the global target.">
+      {accessDenied ? (
+        <ErrorState
+          density="compact"
+          title="Priority configuration access could not be verified"
+          description="Priority values and write controls are hidden until administrator access is confirmed."
+          actionLabel="Recheck access"
+          onRetry={canManage ? retryAccess : undefined}
+          retrying={priorityQuery.isFetching}
+        />
+      ) : priorityQuery.isLoading ? (
+        <div className="space-y-2" aria-busy="true" aria-label="Loading ticket priorities">
+          {[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full" />)}
+        </div>
+      ) : priorityQuery.isError ? (
+        <ErrorState
+          density="compact"
+          title="Ticket priorities could not be loaded"
+          description="No urgency values are being shown or changed."
+          actionLabel="Retry priorities"
+          onRetry={() => void priorityQuery.refetch()}
+          retrying={priorityQuery.isFetching}
+        />
+      ) : (
+        <TicketOptionList
+          items={priorities ?? []}
+          creation={createMut}
+          removal={deleteMut}
+          emptyTitle="No local ticket priorities configured"
+          emptyDescription="Provider-imported priority values can still be displayed. Add local choices for Tickety-managed demo tickets and queue policies."
+        />
+      )}
+    </SettingsSection>
   );
 }

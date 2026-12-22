@@ -2,7 +2,7 @@
 
 import { useCallback, useId, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Plus } from "lucide-react";
+import { Check } from "lucide-react";
 import { Button, Dialog } from "@/components/ui";
 import { api, APIError } from "@/lib/api";
 import { initialOption, nameLimit, optionColors, ticketOption, type ExistingOption, type OptionDraft, type OptionKind } from "@/lib/ticket-option";
@@ -39,31 +39,11 @@ type CreatorProps = {
   creation: ReturnType<typeof useOptionCreation>;
 };
 
-export function TicketOptionCreator({ items, creation }: CreatorProps) {
-  const [open, setOpen] = useState(false);
-  const [notice, setNotice] = useState("");
-  const trigger = useRef<HTMLButtonElement>(null);
-  const { kind } = creation;
-  return (
-    <>
-      <Button ref={trigger} variant="secondary" size="sm" className="scroll-mt-(--settings-offset) scroll-mb-36"
-        leadingIcon={<Plus className="h-4 w-4" />} onClick={() => { setNotice(""); creation.reset(); setOpen(true); }}>
-        Add {kind}
-      </Button>
-      {notice && <p role="status" className="text-sm font-medium text-moss-600 [overflow-wrap:anywhere]">{notice}</p>}
-      {open && <OptionDialog items={items} creation={creation} returnFocusRef={trigger} onClose={option => {
-        if (option) setNotice(`Created ${kind} ${option.label}.`);
-        setOpen(false);
-      }} />}
-    </>
-  );
-}
-
 function focusFailure(node: HTMLParagraphElement | null) {
   node?.focus();
 }
 
-function OptionDialog({ items, creation, returnFocusRef, onClose }: CreatorProps & {
+export function OptionDialog({ items, creation, returnFocusRef, onClose }: CreatorProps & {
   returnFocusRef: React.RefObject<HTMLButtonElement | null>;
   onClose: (option?: Option) => void;
 }) {
