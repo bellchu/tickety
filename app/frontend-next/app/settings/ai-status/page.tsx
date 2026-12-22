@@ -19,10 +19,11 @@ import {
   ListChecks,
   Play,
   RefreshCw,
-  Search,
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { TicketSearchField } from "@/components/ticket/TicketSearchField";
+import { ticketSearch } from "@/lib/ticket-queue";
 import { api, APIError } from "@/lib/api";
 import { canAccessAdministration } from "@/lib/auth";
 import { formatLocalDateTime, parseApiDateTime, resolvedLocalTimeZone, toLocalDateTimeInput } from "@/lib/date-time";
@@ -126,6 +127,8 @@ export default function AIStatusPage() {
   const [view, setView] = useState<AITaskView>("active");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const { term, tooLong } = ticketSearch(searchInput);
+  const searchPending = term !== search;
   const [offset, setOffset] = useState(0);
   const [bulkAction, setBulkAction] = useState<BulkRetryAction | null>(null);
   const [scheduleTask, setScheduleTask] = useState<AITaskStatusItem | null>(null);
@@ -137,13 +140,22 @@ export default function AIStatusPage() {
     retry: false,
   });
   const canAccess = canAccessAdministration(authQuery.data);
+  const account = authQuery.data?.id;
+  const [snapshot, setSnapshot] = useState<{ account: string; data: AIStatusResponse }>();
   const statusQuery = useQuery({
-    queryKey: ["ai-task-status", view, search, offset, PAGE_SIZE],
+    queryKey: ["ai-task-status", account, view, search, offset, PAGE_SIZE],
     queryFn: () => api.getAIStatus({ view, search, limit: PAGE_SIZE, offset }),
     enabled: canAccess,
     retry: false,
     refetchInterval: 10_000,
   });
+  const denied = statusQuery.error instanceof APIError && [401, 403].includes(statusQuery.error.status);
+  if (snapshot && (snapshot.account !== account || !canAccess || denied)) {
+    setSnapshot(undefined);
+  } else if (account && canAccess && !denied && statusQuery.data && statusQuery.data !== snapshot?.data) {
+    setSnapshot({ account, data: statusQuery.data });
+  }
+  const data = denied ? undefined : statusQuery.data ?? snapshot?.data;
   const invalidateAIQueue = () => {
     void queryClient.invalidateQueries({ queryKey: ["ai-task-status"] });
     void queryClient.invalidateQueries({ queryKey: ["tickets"] });
@@ -170,12 +182,13 @@ export default function AIStatusPage() {
   });
 
   useEffect(() => {
+    if (!searchPending || tooLong) return;
     const timer = window.setTimeout(() => {
-      setSearch(searchInput.trim());
+      setSearch(term);
       setOffset(0);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchPending, term, tooLong]);
 
   useEffect(() => {
     const totalTasks = statusQuery.data?.total_tasks;
@@ -200,7 +213,8 @@ export default function AIStatusPage() {
   };
   const submitSearch = (event: FormEvent) => {
     event.preventDefault();
-    setSearch(searchInput.trim());
+    if (tooLong) return;
+    setSearch(term);
     setOffset(0);
   };
   const openBulkAction = (action: BulkRetryAction) => {
@@ -236,7 +250,7 @@ export default function AIStatusPage() {
     });
   };
 
-  if (authQuery.isLoading || (canAccess && statusQuery.isLoading)) return <AIStatusSkeleton />;
+  if (authQuery.isLoading || (canAccess && !data && statusQuery.isLoading)) return <AIStatusSkeleton />;
   if (authError) return null;
   if (authQuery.isError || !authQuery.data) {
     return (
@@ -261,7 +275,7 @@ export default function AIStatusPage() {
       </PageFrame>
     );
   }
-  if (!statusQuery.data) {
+  if (!data) {
     return (
       <PageFrame>
         <ErrorState
@@ -274,7 +288,8 @@ export default function AIStatusPage() {
     );
   }
 
-  const data = statusQuery.data;
+  const waitingForTasks = searchPending || statusQuery.isLoading;
+  const showTasks = !waitingForTasks && Boolean(statusQuery.data);
   const enabledFeatures = data.automation.filter((feature) => feature.enabled);
   const activeTasks = data.queue.queued + data.queue.running;
   const hasNextPage = offset + data.tasks.length < data.total_tasks;
@@ -319,7 +334,7 @@ export default function AIStatusPage() {
         )}
       />
 
-      {statusQuery.error && (
+      {statusQuery.error && statusQuery.data && (
         <Alert
           variant="warning"
           title="The latest AI status refresh failed"
@@ -397,7 +412,7 @@ export default function AIStatusPage() {
           <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
             <Button
               variant="secondary"
-              disabled={data.queue.retry_scheduled === 0}
+              disabled={!statusQuery.data || data.queue.retry_scheduled === 0}
               onClick={() => openBulkAction("retry_all_now")}
               leadingIcon={<Play className="h-4 w-4" />}
             >
@@ -405,7 +420,7 @@ export default function AIStatusPage() {
             </Button>
             <Button
               variant="destructive"
-              disabled={data.queue.retry_scheduled === 0}
+              disabled={!statusQuery.data || data.queue.retry_scheduled === 0}
               onClick={() => openBulkAction("clear")}
               leadingIcon={<Trash2 className="h-4 w-4" />}
             >
@@ -464,36 +479,40 @@ export default function AIStatusPage() {
       </ContentSurface>
 
       <DataToolbar label="Filter AI ticket tasks">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-[0.1em] text-ink-400">Task view</p>
-            <div className="mt-2 flex gap-1 overflow-x-auto pb-1" role="group" aria-label="AI task status views">
+            <div className="mt-2 grid grid-cols-2 gap-1.5 xs:flex xs:flex-wrap" role="group" aria-label="AI task status views">
               {views.map((item) => (
                 <button
                   key={item.value}
                   type="button"
                   aria-pressed={view === item.value}
                   onClick={() => selectView(item.value)}
-                  className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-semibold transition-colors ${view === item.value ? "bg-ink-700 text-white" : "bg-linen-200 text-ink-500 hover:bg-linen-300 hover:text-ink-700"}`}
+                  className={`inline-flex min-h-10 min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition-colors xs:justify-center ${view === item.value ? "bg-ink-700 text-white" : "bg-linen-200 text-ink-500 hover:bg-linen-300 hover:text-ink-700"}`}
                 >
                   {item.label}
-                  <span className={view === item.value ? "text-white/70" : "text-ink-400"}>{viewCount(data, item.value).toLocaleString()}</span>
+                  <span className={view === item.value ? "text-white/90" : "text-ink-500"}>{viewCount(data, item.value).toLocaleString()}</span>
                 </button>
               ))}
             </div>
           </div>
-          <form onSubmit={submitSearch} className="flex w-full max-w-md gap-2" role="search">
-            <label className="relative min-w-0 flex-1">
-              <span className="sr-only">Search AI tasks</span>
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-              <input
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="Ticket subject, Tickety OPS Tower ID, or external ID"
-                className="input-base pl-9"
-              />
-            </label>
-            <Button type="submit" variant="secondary">Search</Button>
+          <form onSubmit={submitSearch} className="flex w-full max-w-md flex-col items-stretch gap-2 xs:flex-row xs:items-start xl:mt-6 xl:w-96 xl:shrink-0" role="search">
+            <TicketSearchField
+              label="Search AI tasks"
+              clearLabel="Clear AI task search"
+              placeholder="Ticket subject or ID"
+              value={searchInput}
+              tooLong={tooLong}
+              onChange={value => {
+                setSearchInput(value);
+                if (!value.trim()) {
+                  setSearch("");
+                  setOffset(0);
+                }
+              }}
+            />
+            <Button type="submit" variant="secondary" disabled={tooLong}>Search</Button>
           </form>
         </div>
       </DataToolbar>
@@ -502,13 +521,36 @@ export default function AIStatusPage() {
         <div className="border-b border-linen-400 p-5 sm:p-6">
           <SectionHeader
             title="Ticket analysis tasks"
-            description={data.total_tasks
-              ? `Showing ${firstResult.toLocaleString()}–${lastResult.toLocaleString()} of ${data.total_tasks.toLocaleString()} matching tickets.`
-              : "No tickets match this task view."}
+            description={(
+              <span role="status">
+                {tooLong ? "Shorten the search to see matching tasks."
+                  : waitingForTasks ? "Loading matching tasks…"
+                  : !showTasks ? "Task results are unavailable."
+                  : data.total_tasks
+                    ? `Showing ${firstResult.toLocaleString()}–${lastResult.toLocaleString()} of ${data.total_tasks.toLocaleString()} matching tickets.`
+                    : "No tickets match this task view."}
+              </span>
+            )}
             actions={data.queue.oldest_queued_at ? <span className="text-xs text-ink-400">Oldest queued {formatTimeAgo(data.queue.oldest_queued_at)}</span> : undefined}
           />
         </div>
-        {data.tasks.length ? (
+        {tooLong ? null : waitingForTasks ? (
+          <div className="space-y-3 p-5" aria-busy="true" aria-label="Loading matching tasks">
+            <Skeleton className="h-16" />
+            <Skeleton className="h-16" />
+          </div>
+        ) : !showTasks ? (
+          <div className="p-5">
+            <ErrorState
+              density="compact"
+              title="Couldn’t load matching tasks"
+              description="Try again or change the search. The overview shows the last verified snapshot."
+              actionLabel="Retry search"
+              onRetry={() => void statusQuery.refetch()}
+              retrying={statusQuery.isFetching}
+            />
+          </div>
+        ) : data.tasks.length ? (
           <div className="divide-y divide-linen-300">
             {data.tasks.map((task) => (
               <TaskRow
@@ -530,8 +572,8 @@ export default function AIStatusPage() {
             description={search ? "Try a different ticket subject or identifier." : "No tickets currently have this lifecycle state."}
           />
         )}
-        {data.total_tasks > PAGE_SIZE && (
-          <nav aria-label="AI task pages" className="flex items-center justify-between border-t border-linen-400 px-5 py-4 sm:px-6">
+        {showTasks && data.total_tasks > PAGE_SIZE && (
+          <nav aria-label="AI task pages" className="flex flex-wrap items-center justify-between gap-3 border-t border-linen-400 px-5 py-4 sm:px-6">
             <p className="text-xs text-ink-400" aria-live="polite">Page {Math.floor(offset / PAGE_SIZE) + 1}</p>
             <div className="flex gap-2">
               <Button variant="secondary" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))} leadingIcon={<ChevronLeft className="h-4 w-4" />}>Previous</Button>

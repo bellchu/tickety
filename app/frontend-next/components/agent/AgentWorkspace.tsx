@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,8 +23,9 @@ import {
   Star,
   TimerReset,
   Users,
-  X,
 } from "lucide-react";
+import { TicketSearchField } from "@/components/ticket/TicketSearchField";
+import { ticketSearch } from "@/lib/ticket-queue";
 import { api } from "@/lib/api";
 import type {
   AgentWorkspaceFolder,
@@ -103,6 +104,8 @@ export function AgentWorkspace() {
   const queryClient = useQueryClient();
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const { term, tooLong } = ticketSearch(searchInput);
+  const searchPending = term !== search;
   const [copied, setCopied] = useState<"reply" | "link" | null>(null);
   const markedSeen = useRef(new Set<string>());
   const markingSeen = useRef(new Set<string>());
@@ -113,14 +116,14 @@ export function AgentWorkspace() {
   const teamId = scope === "team" ? searchParams.get("team") || undefined : undefined;
   const selectedId = searchParams.get("ticket") || undefined;
 
-  const replaceParams = (updates: Record<string, string | null>) => {
+  const replaceParams = useCallback((updates: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams.toString());
     for (const [key, value] of Object.entries(updates)) {
       if (value) next.set(key, value);
       else next.delete(key);
     }
     router.replace(`${pathname}${next.size ? `?${next.toString()}` : ""}`, { scroll: false });
-  };
+  }, [pathname, router, searchParams]);
 
   const bootstrapQuery = useQuery({
     queryKey: ["agent-workspace", "bootstrap"],
@@ -128,13 +131,15 @@ export function AgentWorkspace() {
   });
 
   useEffect(() => {
+    if (tooLong || !searchPending) return;
     const timer = window.setTimeout(() => setSearch(searchInput.trim()), 300);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, searchPending, tooLong]);
 
   const ticketsKey = ["agent-workspace", "tickets", scope, teamId || "", folder, search] as const;
   const ticketsQuery = useInfiniteQuery({
     queryKey: ticketsKey,
+    enabled: !tooLong && !searchPending,
     queryFn: ({ pageParam }) => api.getAgentWorkspaceTickets({
       scope,
       teamId,
@@ -180,15 +185,18 @@ export function AgentWorkspace() {
     enabled: Boolean(
       selectedId
       && !loadedSelected
+      && !search
+      && !searchPending
       && !ticketsQuery.isLoading
       && !ticketsQuery.isError
     ),
   });
-  const selected = loadedSelected
-    || deepLinkedTicketQuery.data
-    || (!selectedId ? tickets[0] : undefined);
+  const selected = searchPending ? undefined : loadedSelected
+    || (!search ? deepLinkedTicketQuery.data : undefined)
+    || (!selectedId && !search ? tickets[0] : undefined);
 
   useEffect(() => {
+    if (searchPending || search) return;
     if (tickets.length && !selectedId) {
       replaceParams({ ticket: tickets[0].id });
     }
@@ -200,9 +208,7 @@ export function AgentWorkspace() {
     ) {
       replaceParams({ ticket: tickets[0]?.id ?? null });
     }
-    // replaceParams intentionally derives the latest URL state on render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, loadedSelected, tickets, deepLinkedTicketQuery.data, deepLinkedTicketQuery.isSuccess]);
+  }, [searchPending, search, replaceParams, selectedId, loadedSelected, tickets, deepLinkedTicketQuery.data, deepLinkedTicketQuery.isSuccess]);
 
   const stateMutation = useMutation({
     mutationFn: ({
@@ -228,9 +234,7 @@ export function AgentWorkspace() {
       })
       .catch(() => undefined)
       .finally(() => markingSeen.current.delete(ticketId));
-    // The query client is stable for the mounted workspace.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id, selected?.is_unread]);
+  }, [queryClient, selected?.id, selected?.is_unread]);
 
   const selectMyFolder = (nextFolder: AgentWorkspaceFolder) => {
     replaceParams({ scope: "mine", team: null, folder: nextFolder, ticket: null });
@@ -361,7 +365,9 @@ export function AgentWorkspace() {
                 <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-semantic-primary">{scope === "mine" ? "Personal" : bootstrapQuery.data?.teams.find((team) => team.id === teamId)?.name || "Team"}</p>
                 <h2 id="agent-ticket-list-title" className="break-words text-base font-semibold text-ink-700 [overflow-wrap:anywhere]">{folderLabel(folder, scope)}</h2>
               </div>
-              <Badge variant="neutral">{tickets.length}{ticketsQuery.hasNextPage ? "+" : ""}</Badge>
+              {!searchPending && ticketsQuery.isSuccess && (
+                <Badge variant="neutral">{tickets.length}{ticketsQuery.hasNextPage ? "+" : ""}</Badge>
+              )}
             </div>
             {scope === "team" && teamId && (
               <div className="mt-3 flex gap-1 overflow-x-auto pb-1" aria-label="Team inbox filters">
@@ -370,19 +376,29 @@ export function AgentWorkspace() {
                 ))}
               </div>
             )}
-            <div className="relative mt-3">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-              <input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} type="search" className="input-base h-9 pl-9 pr-8 text-xs" placeholder="Search this inbox" aria-label="Search current inbox" />
-              {searchInput && <button type="button" onClick={() => setSearchInput("")} aria-label="Clear inbox search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-ink-400 hover:bg-linen-200"><X className="h-3.5 w-3.5" /></button>}
+            <div className="mt-3">
+              <TicketSearchField
+                label="Search current inbox"
+                clearLabel="Clear inbox search"
+                placeholder="Search this inbox"
+                value={searchInput}
+                tooLong={tooLong}
+                onChange={value => {
+                  setSearchInput(value);
+                  if (!value.trim()) setSearch("");
+                }}
+              />
             </div>
           </div>
           <div className="min-h-0 lg:flex-1 lg:overflow-y-auto" aria-live="polite">
-            {ticketsQuery.isLoading ? (
+            {tooLong ? null : searchPending || ticketsQuery.isLoading ? (
               <div className="space-y-3 p-3" aria-label="Loading ticket inbox">{[1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-28" />)}</div>
             ) : ticketsQuery.isError && !ticketsQuery.data ? (
               <div className="p-4"><ErrorState density="compact" title="Inbox unavailable" description="This focused queue could not be loaded." actionLabel="Retry" onRetry={() => void ticketsQuery.refetch()} retrying={ticketsQuery.isFetching} /></div>
             ) : tickets.length === 0 ? (
-              <EmptyState className="min-h-0 border-0 px-4 py-6 sm:min-h-40 lg:min-h-52" title="This folder is clear" description={searchInput.trim() ? "No tickets match this search." : "There are no tickets requiring attention in this view."} icon={<Check className="h-5 w-5" />} />
+              search ? (
+                <EmptyState density="compact" className="border-0" title="No matching tickets" description="Try another term or clear the search to see this folder." icon={<Search className="h-5 w-5" />} />
+              ) : <EmptyState className="min-h-0 border-0 px-4 py-6 sm:min-h-40 lg:min-h-52" title="This folder is clear" description="There are no tickets requiring attention in this view." icon={<Check className="h-5 w-5" />} />
             ) : (
               <div>
                 <div className="divide-y divide-linen-300">
@@ -412,6 +428,10 @@ export function AgentWorkspace() {
               onClearFollowUp={() => stateMutation.mutate({ ticketId: selected.id, update: { clear_follow_up: true } })}
               pending={stateMutation.isPending}
             />
+          ) : searchPending || search ? (
+            !searchPending && tickets.length > 0 && (
+              <EmptyState className="border-0" title="Select a matching ticket" description="Choose a result to open it here." icon={<Search className="h-5 w-5" />} />
+            )
           ) : deepLinkedTicketQuery.isLoading ? (
             <div className="space-y-4 p-4 sm:p-6" aria-label="Loading linked ticket" aria-busy="true"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-28 w-full" /><Skeleton className="h-48 w-full" /></div>
           ) : deepLinkedTicketQuery.isError ? (
