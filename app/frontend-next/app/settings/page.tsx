@@ -165,6 +165,7 @@ export default function SettingsPage() {
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "center" });
     } else {
+      document.getElementById(`${destination.target}-heading`)?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "start" });
     }
   }, [destination]);
@@ -775,7 +776,7 @@ export default function SettingsPage() {
           </label>
           <AtlassianSyncPanel provider="Confluence" ready={confluenceReady} dirty={isDirty} />
         </SettingsSection>
-        <SettingsSection id="settings-sla" title="SLA Targets" subtitle="Set resolution targets from 1 to 720 whole hours. A target set for a priority in Workspace takes precedence.">
+        <SettingsSection id="settings-sla" title="SLA Targets" subtitle="Set global resolution targets from 1 to 720 whole hours. Workspace priorities take precedence." related="settings-priorities">
           <SlaTargets values={form} baseline={baselineForm} errors={targetErrors} onChange={handleChange} />
         </SettingsSection>
 
@@ -1191,11 +1192,24 @@ function SettingsTabPanel({ tab, children }: { tab: SettingsTabId; children: Rea
   );
 }
 
-function SettingsSection({ id, title, subtitle, children }: { id?: string; title: string; subtitle?: string; children: React.ReactNode }) {
+function SettingsSection({ id, title, subtitle, related, children }: {
+  id?: string;
+  title: string;
+  subtitle?: string;
+  related?: "settings-sla" | "settings-priorities";
+  children: React.ReactNode;
+}) {
   return (
     <section id={id} className="scroll-mt-(--settings-offset) space-y-5 rounded-2xl border border-linen-400 bg-linen-50 p-5 shadow-sm sm:p-6">
       <div className="border-b border-linen-300 pb-4">
-        <h2 className="text-lg font-semibold tracking-[-0.01em] text-ink-700">{title}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-x-4">
+          <h2 id={related ? `${id}-heading` : undefined} tabIndex={related ? -1 : undefined} className="text-lg font-semibold tracking-[-0.01em] text-ink-700">{title}</h2>
+          {related && (
+            <a href={`#${related}`} className="inline-flex min-h-11 items-center rounded text-sm font-semibold text-ink-600 underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+              {related === "settings-sla" ? "View global SLA targets" : "View ticket priorities"}
+            </a>
+          )}
+        </div>
         {subtitle && <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-500">{subtitle}</p>}
       </div>
       {children}
@@ -1599,7 +1613,7 @@ function PriorityConfigSection({ canManage }: { canManage: boolean }) {
   };
 
   return (
-    <SettingsSection title="Ticket priorities" subtitle="Define ordered urgency levels for ticket workflows. Lower weights take precedence. An optional SLA overrides the global target.">
+    <SettingsSection id="settings-priorities" related="settings-sla" title="Ticket priorities" subtitle="Define ordered urgency levels for ticket workflows. Lower weights take precedence. An optional SLA overrides the global target.">
       {accessDenied ? (
         <ErrorState
           density="compact"
