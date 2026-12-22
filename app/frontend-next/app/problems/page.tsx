@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertOctagon,
@@ -19,7 +19,6 @@ import { cn, formatTimeAgo, priorityColor, statusColor } from "@/lib/utils";
 import {
   Alert,
   Button,
-  ConfirmDialog,
   DataListCard,
   DataTable,
   DataTableViewport,
@@ -30,6 +29,7 @@ import {
   ListText,
   Skeleton,
 } from "@/components/ui";
+import { ProblemConfirmation } from "@/components/problems/ProblemConfirmation";
 import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLayout";
 
 const STATUS_FILTERS = ["", "New", "Under Investigation", "Known Error", "Resolved", "Closed"];
@@ -69,6 +69,7 @@ export default function ProblemsPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [formProblem, setFormProblem] = useState<Problem | null | undefined>(undefined);
   const [viewing, setViewing] = useState<Problem | null>(null);
+  const registerHeading = useRef<HTMLHeadingElement>(null);
   const [deleting, setDeleting] = useState<Problem | null>(null);
 
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
@@ -108,11 +109,7 @@ export default function ProblemsPage() {
   });
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteProblem(id),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["problems"] });
-      setDeleting(null);
-    },
-    onError: () => setDeleting(null),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["problems"] }),
   });
 
   const problems = useMemo(
@@ -159,7 +156,7 @@ export default function ProblemsPage() {
       <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-[var(--shadow-card)]">
         <div className="flex flex-col gap-3 border-b border-linen-400 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-ink-800">Problem register</h2>
+            <h2 ref={registerHeading} tabIndex={-1} className="text-sm font-semibold text-ink-800">Problem register</h2>
             <p className="mt-0.5 text-xs text-ink-500" aria-live="polite">{problemsQuery.isLoading ? "Loading problem records…" : `${filtered.length}${filteredTotal === undefined ? "" : ` of ${filteredTotal}`} ${(filteredTotal ?? filtered.length) === 1 ? "record" : "records"} loaded${problemsQuery.hasNextPage ? "; more available" : ""}`}</p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -177,7 +174,6 @@ export default function ProblemsPage() {
           </div>
         </div>
 
-        {deleteMutation.error && <div className="p-4 pb-0"><Alert variant="danger" title="Problem was not deleted">{errorMessage(deleteMutation.error)}</Alert></div>}
         {problemsQuery.isLoading ? <RegisterSkeleton /> : problemsQuery.isError && !filtered.length ? (
           <div className="p-4"><ErrorState title="Problems could not be loaded" description={errorMessage(problemsQuery.error)} onRetry={() => problemsQuery.refetch()} retrying={problemsQuery.isFetching} /></div>
         ) : filtered.length === 0 ? (
@@ -191,12 +187,12 @@ export default function ProblemsPage() {
                   <tr><th className="px-5 py-3">Problem</th><th className="px-4 py-3">State</th><th className="px-4 py-3">Scope</th><th className="px-4 py-3">Owner</th><th className="px-5 py-3 text-right"><span className="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody className="divide-y divide-linen-300">
-                  {filtered.map((problem) => <ProblemRow key={problem.id} problem={problem} canManage={canManage} onView={() => setViewing(problem)} onEdit={() => { resetMutationErrors(); setFormProblem(problem); }} onDelete={() => { deleteMutation.reset(); setDeleting(problem); }} />)}
+                  {filtered.map((problem) => <ProblemRow key={problem.id} problem={problem} canManage={canManage} onView={() => setViewing(problem)} onEdit={() => { resetMutationErrors(); setFormProblem(problem); }} onDelete={() => setDeleting(problem)} />)}
                 </tbody>
               </DataTable>
             </DataTableViewport>
             <div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">
-              {filtered.map((problem) => <ProblemCard key={problem.id} problem={problem} canManage={canManage} onView={() => setViewing(problem)} onEdit={() => { resetMutationErrors(); setFormProblem(problem); }} onDelete={() => { deleteMutation.reset(); setDeleting(problem); }} />)}
+              {filtered.map((problem) => <ProblemCard key={problem.id} problem={problem} canManage={canManage} onView={() => setViewing(problem)} onEdit={() => { resetMutationErrors(); setFormProblem(problem); }} onDelete={() => setDeleting(problem)} />)}
             </div>
             {problemsQuery.isFetchNextPageError && <div className="border-t border-linen-300 p-4"><Alert variant="danger" title="More problems could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void problemsQuery.fetchNextPage()}>Retry</Button>}>The problem records already shown remain available.</Alert></div>}
             {problemsQuery.hasNextPage && !problemsQuery.isFetchNextPageError && <div className="flex justify-center border-t border-linen-300 p-4"><Button variant="secondary" onClick={() => void problemsQuery.fetchNextPage()} pending={problemsQuery.isFetchingNextPage} pendingLabel="Loading more…">Load more problems</Button></div>}
@@ -205,8 +201,16 @@ export default function ProblemsPage() {
       </section>
 
       {canManage && <ProblemFormDialog open={formProblem !== undefined} problem={formProblem ?? null} users={usersQuery.data?.users ?? []} usersUnavailable={usersQuery.isError} onOpenChange={(open) => { if (!open && !createMutation.isPending && !updateMutation.isPending) setFormProblem(undefined); }} onSubmit={(payload) => formProblem ? updateMutation.mutate({ id: formProblem.id, payload }) : createMutation.mutate(payload)} pending={createMutation.isPending || updateMutation.isPending} error={createMutation.error || updateMutation.error} />}
-      <ProblemDetailDialog problem={viewing} canManage={canManage} onOpenChange={(open) => { if (!open) setViewing(null); }} />
-      {canManage && <ConfirmDialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open) setDeleting(null); }} title="Delete problem record?" description={<>This permanently removes <strong>{deleting?.title}</strong>. Linked incident records are not deleted.</>} confirmLabel="Delete problem" destructive pending={deleteMutation.isPending} onConfirm={() => { if (deleting) deleteMutation.mutate(deleting.id); }} />}
+      {viewing && <ProblemDetailDialog problem={viewing} canManage={canManage} onOpenChange={(open) => { if (!open) setViewing(null); }} />}
+      {canManage && deleting && (
+        <ProblemConfirmation
+          action="delete"
+          successFocusRef={registerHeading}
+          problem={deleting}
+          onClose={() => setDeleting(null)}
+          onConfirm={deleteMutation.mutateAsync}
+        />
+      )}
     </PageFrame>
   );
 }
@@ -267,45 +271,70 @@ function ProblemFormDialogBody({ open, problem, users, usersUnavailable, onOpenC
   </Dialog>;
 }
 
-function ProblemDetailDialog({ problem, canManage, onOpenChange }: { problem: Problem | null; canManage: boolean; onOpenChange: (open: boolean) => void }) {
+function ProblemDetailDialog({ problem, canManage, onOpenChange }: { problem: Problem; canManage: boolean; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient();
   const [ticketId, setTicketId] = useState("");
+  const ticketsHeading = useRef<HTMLHeadingElement>(null);
   const [unlinking, setUnlinking] = useState<Ticket | null>(null);
-  const detailQuery = useQuery({ queryKey: ["problem", problem?.id], queryFn: () => api.getProblem(problem!.id), enabled: Boolean(problem), initialData: problem ?? undefined });
+  const detailQuery = useQuery({ queryKey: ["problem", problem.id], queryFn: () => api.getProblem(problem.id), initialData: problem });
   const ticketsQuery = useInfiniteQuery({
-    queryKey: ["problem-tickets", problem?.id],
+    queryKey: ["problem-tickets", problem.id],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => api.getProblemTicketsPage(problem!.id, {
+    queryFn: ({ pageParam }) => api.getProblemTicketsPage(problem.id, {
       limit: PROBLEM_TICKET_PAGE_SIZE,
       offset: pageParam,
     }),
     getNextPageParam: (lastPage) => lastPage.hasMore
       ? lastPage.offset + lastPage.limit
       : undefined,
-    enabled: Boolean(problem),
   });
-  const refreshLinks = async () => { await Promise.all([queryClient.invalidateQueries({ queryKey: ["problem-tickets", problem?.id] }), queryClient.invalidateQueries({ queryKey: ["problems"] })]); };
-  const linkMutation = useMutation({ mutationFn: (id: string) => api.linkTicketToProblem(problem!.id, id), onSuccess: async () => { await refreshLinks(); setTicketId(""); } });
-  const unlinkMutation = useMutation({ mutationFn: (id: string) => api.unlinkTicketFromProblem(problem!.id, id), onSuccess: async () => { await refreshLinks(); setUnlinking(null); }, onError: () => setUnlinking(null) });
-  const current = detailQuery.data ?? problem;
+  const refreshLinks = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["problem-tickets", problem.id] }),
+      queryClient.invalidateQueries({ queryKey: ["problems"] }),
+    ]);
+  };
+  const linkMutation = useMutation({
+    mutationFn: (id: string) => api.linkTicketToProblem(problem.id, id),
+    onSuccess: async () => {
+      await refreshLinks();
+      setTicketId("");
+    },
+  });
+  const unlinkMutation = useMutation({
+    mutationFn: (id: string) => api.unlinkTicketFromProblem(problem.id, id),
+    onSuccess: refreshLinks,
+  });
+  const current = detailQuery.data;
   const tickets = useMemo(
     () => ticketsQuery.data?.pages.flatMap((page) => page.tickets) ?? [],
     [ticketsQuery.data],
   );
 
-  return <><Dialog open={Boolean(problem) && !unlinking} onOpenChange={onOpenChange} title={current?.title ?? "Problem details"} description={current ? `Problem ${current.id.slice(0, 8).toUpperCase()}` : undefined} className="max-w-3xl">
-    {!current ? null : <div className="space-y-6">
-      {detailQuery.isError && <Alert variant="warning" title="Latest record unavailable">Showing the last loaded data. {errorMessage(detailQuery.error)}</Alert>}
-      <div className="flex flex-wrap gap-2"><StatusPill value={current.status} />{current.priority && <PriorityPill value={current.priority} />}<span className="rounded-full bg-linen-300 px-2.5 py-1 text-[11px] font-semibold text-ink-600">{current.category || "Uncategorized"}</span></div>
-      <dl className="grid gap-4 rounded-xl border border-linen-400 bg-linen-100 p-4 sm:grid-cols-2"><Detail label="Owner" value={current.assigned_name || "Unassigned"} /><Detail label="Impact scope" value={current.impact_scope || "Not documented"} /><Detail label="Created" value={current.created_at ? formatTimeAgo(current.created_at) : "Unknown"} /><Detail label="Updated" value={current.updated_at ? formatTimeAgo(current.updated_at) : "Unknown"} /></dl>
-      <Narrative label="Description" value={current.description} /><Narrative label="Root cause" value={current.root_cause} /><Narrative label="Workaround" value={current.workaround} /><Narrative label="Resolution" value={current.resolution} />
-      <section className="border-t border-linen-400 pt-5"><div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><h3 className="text-sm font-semibold text-ink-800">Linked tickets</h3><p className="mt-1 text-xs text-ink-500">Incident evidence connected to this root-cause record.</p></div>{canManage && <div className="flex gap-2"><label className="min-w-0 flex-1 sm:w-56"><span className="sr-only">Ticket ID to link</span><input className="input-base min-h-10" value={ticketId} onChange={(event) => setTicketId(event.target.value)} placeholder="Ticket ID" /></label><Button size="sm" leadingIcon={<Link className="h-4 w-4" />} pending={linkMutation.isPending} pendingLabel="Linking…" disabled={!ticketId.trim()} onClick={() => linkMutation.mutate(ticketId.trim())}>Link</Button></div>}</div>
-        {linkMutation.error && <Alert className="mt-4" variant="danger" title="Ticket was not linked">{errorMessage(linkMutation.error)}</Alert>}
-        {unlinkMutation.error && <Alert className="mt-4" variant="danger" title="Ticket was not unlinked">{errorMessage(unlinkMutation.error)}</Alert>}
-        <div className="mt-4">{ticketsQuery.isLoading ? <div className="space-y-2"><Skeleton className="h-12" /><Skeleton className="h-12" /></div> : ticketsQuery.isError && !tickets.length ? <ErrorState className="min-h-40" title="Linked tickets could not be loaded" description={errorMessage(ticketsQuery.error)} onRetry={() => ticketsQuery.refetch()} retrying={ticketsQuery.isFetching} /> : tickets.length ? <div className="space-y-3"><div className="divide-y divide-linen-300 rounded-xl border border-linen-400">{tickets.map((ticket) => <div key={ticket.id} className="flex min-w-0 items-center justify-between gap-3 p-3"><div className="min-w-0 flex-1"><ListText text={ticket.subject} lines={2} className="text-sm font-medium text-ink-700" /><ListText text={ticket.id} lines="wrap" className="mt-0.5 font-mono text-[11px] text-ink-400" /></div>{canManage && <IconButton size="sm" aria-label={`Unlink ${ticket.subject}`} icon={<Unlink className="h-4 w-4" />} onClick={() => { unlinkMutation.reset(); setUnlinking(ticket); }} />}</div>)}</div>{ticketsQuery.isFetchNextPageError && <Alert variant="danger" title="More linked tickets could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void ticketsQuery.fetchNextPage()}>Retry</Button>}>The linked tickets already shown remain available.</Alert>}{ticketsQuery.hasNextPage && !ticketsQuery.isFetchNextPageError && <div className="text-center"><Button size="sm" variant="secondary" onClick={() => void ticketsQuery.fetchNextPage()} pending={ticketsQuery.isFetchingNextPage} pendingLabel="Loading more…">Load more linked tickets</Button></div>}</div> : <EmptyState className="min-h-40" title="No linked tickets" description={canManage ? "Link the first incident using its ticket ID." : "No incident evidence is connected to this record."} />}</div>
-      </section>
-    </div>}
-  </Dialog>{canManage && <ConfirmDialog open={Boolean(unlinking)} onOpenChange={(open) => { if (!open) setUnlinking(null); }} title="Unlink this ticket?" description={<>The ticket <strong>{unlinking?.subject}</strong> will no longer appear as evidence for this problem. The ticket itself is not deleted.</>} confirmLabel="Unlink ticket" destructive pending={unlinkMutation.isPending} onConfirm={() => { if (unlinking) unlinkMutation.mutate(unlinking.id); }} />}</>;
+  return <>
+    <Dialog open onOpenChange={onOpenChange} title={current.title} description={`Problem ${current.id.slice(0, 8).toUpperCase()}`} className="max-w-3xl">
+      <div className="space-y-6">
+        {detailQuery.isError && <Alert variant="warning" title="Latest record unavailable">Showing the last loaded data. {errorMessage(detailQuery.error)}</Alert>}
+        <div className="flex flex-wrap gap-2"><StatusPill value={current.status} />{current.priority && <PriorityPill value={current.priority} />}<span className="rounded-full bg-linen-300 px-2.5 py-1 text-[11px] font-semibold text-ink-600">{current.category || "Uncategorized"}</span></div>
+        <dl className="grid gap-4 rounded-xl border border-linen-400 bg-linen-100 p-4 sm:grid-cols-2"><Detail label="Owner" value={current.assigned_name || "Unassigned"} /><Detail label="Impact scope" value={current.impact_scope || "Not documented"} /><Detail label="Created" value={current.created_at ? formatTimeAgo(current.created_at) : "Unknown"} /><Detail label="Updated" value={current.updated_at ? formatTimeAgo(current.updated_at) : "Unknown"} /></dl>
+        <Narrative label="Description" value={current.description} /><Narrative label="Root cause" value={current.root_cause} /><Narrative label="Workaround" value={current.workaround} /><Narrative label="Resolution" value={current.resolution} />
+        <section className="border-t border-linen-400 pt-5"><div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><h3 ref={ticketsHeading} tabIndex={-1} className="text-sm font-semibold text-ink-800">Linked tickets</h3><p className="mt-1 text-xs text-ink-500">Incident evidence connected to this root-cause record.</p></div>{canManage && <div className="flex gap-2"><label className="min-w-0 flex-1 sm:w-56"><span className="sr-only">Ticket ID to link</span><input className="input-base min-h-10" value={ticketId} onChange={(event) => setTicketId(event.target.value)} placeholder="Ticket ID" /></label><Button size="sm" leadingIcon={<Link className="h-4 w-4" />} pending={linkMutation.isPending} pendingLabel="Linking…" disabled={!ticketId.trim()} onClick={() => linkMutation.mutate(ticketId.trim())}>Link</Button></div>}</div>
+          {linkMutation.error && <Alert className="mt-4" variant="danger" title="Ticket was not linked">{errorMessage(linkMutation.error)}</Alert>}
+          <div className="mt-4">{ticketsQuery.isLoading ? <div className="space-y-2"><Skeleton className="h-12" /><Skeleton className="h-12" /></div> : ticketsQuery.isError && !tickets.length ? <ErrorState className="min-h-40" title="Linked tickets could not be loaded" description={errorMessage(ticketsQuery.error)} onRetry={() => ticketsQuery.refetch()} retrying={ticketsQuery.isFetching} /> : tickets.length ? <div className="space-y-3"><div className="divide-y divide-linen-300 rounded-xl border border-linen-400">{tickets.map((ticket) => <div key={ticket.id} className="flex min-w-0 items-center justify-between gap-3 p-3"><div className="min-w-0 flex-1"><ListText text={ticket.subject} lines={2} className="text-sm font-medium text-ink-700" /><ListText text={ticket.id} lines="wrap" className="mt-0.5 font-mono text-[11px] text-ink-400" /></div>{canManage && <IconButton size="sm" aria-label={`Unlink ${ticket.id}, ${ticket.subject}`} aria-haspopup="dialog" icon={<Unlink className="h-4 w-4" />} onClick={() => setUnlinking(ticket)} />}</div>)}</div>{ticketsQuery.isFetchNextPageError && <Alert variant="danger" title="More linked tickets could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void ticketsQuery.fetchNextPage()}>Retry</Button>}>The linked tickets already shown remain available.</Alert>}{ticketsQuery.hasNextPage && !ticketsQuery.isFetchNextPageError && <div className="text-center"><Button size="sm" variant="secondary" onClick={() => void ticketsQuery.fetchNextPage()} pending={ticketsQuery.isFetchingNextPage} pendingLabel="Loading more…">Load more linked tickets</Button></div>}</div> : <EmptyState className="min-h-40" title="No linked tickets" description={canManage ? "Link the first incident using its ticket ID." : "No incident evidence is connected to this record."} />}</div>
+        </section>
+      </div>
+    </Dialog>
+    {canManage && unlinking && (
+      <ProblemConfirmation
+        action="unlink"
+        successFocusRef={ticketsHeading}
+        problem={current}
+        ticket={unlinking}
+        onClose={() => setUnlinking(null)}
+        onConfirm={unlinkMutation.mutateAsync}
+      />
+    )}
+  </>;
 }
 
 function Field({ label, required = false, children }: { label: string; required?: boolean; children: ReactNode }) { return <label className="block space-y-1.5"><span className="text-xs font-semibold text-ink-600">{label}{required && <span className="text-rust-600"> *</span>}</span>{children}</label>; }

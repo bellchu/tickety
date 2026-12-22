@@ -22,6 +22,7 @@ export interface DialogProps {
   closeOnBackdrop?: boolean;
   dismissible?: boolean;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   role?: "dialog" | "alertdialog";
   className?: string;
 }
@@ -37,6 +38,7 @@ export function Dialog({
   closeOnBackdrop = true,
   dismissible = true,
   initialFocusRef,
+  returnFocusRef,
   role = "dialog",
   className,
 }: DialogProps) {
@@ -47,8 +49,11 @@ export function Dialog({
     if (!element) return;
     element.showModal();
     (initialFocusRef?.current ?? closeButtonRef.current)?.focus();
-    return () => element.close();
-  }, [initialFocusRef]);
+    return () => {
+      element.close();
+      returnFocusRef?.current?.focus();
+    };
+  }, [returnFocusRef, initialFocusRef]);
 
   if (!open) return null;
 
@@ -118,6 +123,7 @@ export interface ConfirmDialogProps {
   title: ReactNode;
   description: ReactNode;
   onConfirm: () => void | Promise<void>;
+  returnFocusRef?: DialogProps["returnFocusRef"];
   confirmLabel?: string;
   pendingLabel?: string;
   cancelLabel?: string;
@@ -134,6 +140,7 @@ function OpenConfirmation({
   title,
   description,
   onConfirm,
+  returnFocusRef,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   destructive = false,
@@ -182,6 +189,7 @@ function OpenConfirmation({
       closeOnBackdrop={!pending}
       dismissible={!pending}
       initialFocusRef={cancelRef}
+      returnFocusRef={returnFocusRef}
       footer={
         <>
           <Button ref={cancelRef} variant="secondary" onClick={() => requestClose(false)} disabled={pending}>

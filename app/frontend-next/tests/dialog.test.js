@@ -142,3 +142,19 @@ test("confirmations can name the pending action while preserving existing defaul
     assert.equal(confirm.props.pendingLabel, expected);
   }
 });
+
+test("confirmation can return focus to a stable element when its trigger is removed", () => {
+  for (const redirect of [false, true]) {
+    const actions = [];
+    const returnFocusRef = { current: null };
+    const open = ConfirmDialog({ open: true, returnFocusRef });
+    const dialog = Dialog(open.type(open.props).props);
+    const release = dialog.props.ref({
+      showModal() {},
+      close() { actions.push("close"); },
+    });
+    if (redirect) returnFocusRef.current = { focus: () => actions.push("focus") };
+    release();
+    assert.deepEqual(actions, redirect ? ["close", "focus"] : ["close"]);
+  }
+});
