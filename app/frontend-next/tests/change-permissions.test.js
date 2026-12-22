@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
+const { loadPureTs } = require("./helpers/load-pure-ts");
+const { canDecideChangeApproval } = loadPureTs("change-approval.ts");
 const changesPage = fs.readFileSync(path.join(__dirname, "..", "app", "changes", "page.tsx"), "utf8");
 
 test("change register loads the current identity before exposing management actions", () => {
@@ -15,19 +17,43 @@ test("change register loads the current identity before exposing management acti
   assert.match(changesPage, /canEdit=\{canManageChanges && !TERMINAL_STATUSES\.has\(change\.status\)\}/);
   assert.match(changesPage, /canDelete=\{canManageChanges && change\.status === "Draft"\}/);
   assert.match(changesPage, /\{canManageChanges && <ChangeFormDialog/);
-  assert.match(changesPage, /\{canManageChanges && <ConfirmDialog open=\{Boolean\(deleting\)\}/);
+  assert.match(changesPage, /\{canManageChanges && deleting && \(\s*<ChangeConfirmation\s+action="delete"/);
   assert.match(changesPage, /remains available in read-only mode until your access can be verified/);
 });
 
-test("approval decisions are shown only to the assigned approver or an admin", () => {
-  assert.match(changesPage, /const assigned = approval\.approver_id === user\.id/);
-  assert.match(changesPage, /const admin = user\.role\.toLowerCase\(\) === "admin"/);
-  assert.match(changesPage, /const requester = change\.requested_by === user\.id/);
-  assert.match(changesPage, /return \(assigned \|\| admin\) && !requester/);
-  assert.match(changesPage, /APPROVAL_OPEN_STATUSES\.has\(change\.status\)/);
-  assert.match(changesPage, /canDecide=\{canDecideChangeApproval\(currentUser, current, approval\)\}/);
+test("approval decisions require a pending review, an open change and an authorized non-requester", () => {
+  const open = ["Draft", "Submitted", "CAB Review"];
+  const statuses = [...open, "Approved", "In Progress", "Completed", "Rejected", "Cancelled", "Unknown"];
+  for (const status of statuses) {
+    for (const decision of [null, "pending", "approved", "rejected", "unknown"]) {
+      for (const decided_at of [null, "2026-12-22T10:00:00Z"]) {
+        for (const role of ["admin", "supervisor", "agent"]) {
+          for (const id of ["reviewer", "other", "requester"]) {
+            for (const is_active of [true, false]) {
+              const user = { id, role, is_active };
+              const change = { id: "a", status, requested_by: "requester" };
+              const approval = { change_id: "a", approver_id: "reviewer", decision, decided_at };
+              const eligible = is_active && (id === "reviewer" || (id === "other" && role === "admin"));
+              const pending = [null, "pending"].includes(decision) && decided_at === null;
+              assert.equal(canDecideChangeApproval(user, change, approval), open.includes(status) && eligible && pending);
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.match(changesPage, /canDecide=\{!refreshFailed && canDecideChangeApproval\(currentUser, current, approval\)\}/);
   assert.match(changesPage, /!decided && canDecide &&/);
-  assert.match(changesPage, /onConfirm=\{\(\) => \{ if \(decision\?\.approval\.approver_id && current && canDecideChangeApproval\(currentUser, current, decision\.approval\)\)/);
+  assert.match(changesPage, /!decisionAllowed .*?throw new Error/);
+});
+
+test("decisions cannot transfer between changes or bypass a requester conflict", () => {
+  const change = { id: "a", status: "Submitted", requested_by: "requester" };
+  const admin = { id: "requester", role: "admin", is_active: true };
+  const approval = { change_id: "a", approver_id: "requester", decision: null };
+  assert.equal(canDecideChangeApproval(admin, change, approval), false);
+  assert.equal(canDecideChangeApproval(undefined, change, approval), false);
+  assert.equal(canDecideChangeApproval({ ...admin, id: "other" }, change, { ...approval, change_id: "b" }), false);
 });
 
 test("change controls expose only canonical forward lifecycle actions", () => {
@@ -38,7 +64,6 @@ test("change controls expose only canonical forward lifecycle actions", () => {
   assert.match(changesPage, /\? \[change\.status, \.\.\.\(CHANGE_TRANSITIONS\[change\.status\] \?\? \[\]\)\]/);
   assert.match(changesPage, /change\?\.priority \?\? "P2"/);
   assert.doesNotMatch(changesPage, /<option value="">Not set<\/option>/);
-  assert.match(changesPage, /Drafts with approval or ticket history are retained for audit/);
   assert.match(changesPage, /isEligibleOperationalUser/);
 });
 

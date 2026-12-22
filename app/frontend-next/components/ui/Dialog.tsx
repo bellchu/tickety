@@ -127,6 +127,7 @@ export interface ConfirmDialogProps {
   confirmLabel?: string;
   pendingLabel?: string;
   cancelLabel?: string;
+  failureMessage?: string;
   destructive?: boolean;
   pending?: boolean;
 }
@@ -143,6 +144,7 @@ function OpenConfirmation({
   returnFocusRef,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
+  failureMessage = "We couldn’t confirm the result. Check the latest status before trying again.",
   destructive = false,
   pendingLabel = destructive ? "Removing…" : "Saving…",
   pending: externalPending = false,
@@ -180,7 +182,7 @@ function OpenConfirmation({
           {description}
           {status === "failed" && (
             <span role="alert" className="mt-3 block rounded-lg bg-[var(--color-danger-soft)] p-3 text-semantic-danger">
-              We couldn’t confirm the result. Check the latest status before trying again.
+              {failureMessage}
             </span>
           )}
         </>
