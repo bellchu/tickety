@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, LockKeyhole, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
 import { TicketyLogo } from "@/components/layout/TicketyLogo";
-import { Alert, Button } from "@/components/ui";
+import { Alert, Button, IconButton } from "@/components/ui";
 import { api, APIError, queryClient } from "@/lib/api";
 import { hasActiveSession, safeNextPath, ssoErrorMessage, ssoLoginUrl } from "@/lib/sso-login";
 
@@ -19,6 +19,7 @@ export default function LoginPage() {
   const [nextPath, setNextPath] = useState("/");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [ssoRequested, setSsoRequested] = useState(false);
@@ -70,6 +71,7 @@ export default function LoginPage() {
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setPasswordVisible(false);
     setLoading(true);
     setError("");
 
@@ -92,14 +94,15 @@ export default function LoginPage() {
   };
 
   const handleSsoLogin = () => {
+    setPasswordVisible(false);
     setSsoLoading(true);
     queryClient.clear();
     window.location.assign(ssoLoginUrl(nextPath));
   };
 
   return (
-    <main className="tickety-ambient min-h-screen p-3 sm:p-5 lg:p-6">
-      <div className="relative mx-auto grid min-h-[calc(100vh-1.5rem)] w-full max-w-[1440px] overflow-hidden rounded-xl border border-linen-400 bg-white shadow-[0_24px_80px_rgba(1,13,27,0.13)] before:absolute before:inset-x-0 before:top-0 before:z-20 before:h-[3px] before:[background:var(--brand-accent)] sm:min-h-[calc(100vh-2.5rem)] lg:grid-cols-[minmax(0,1.05fr)_minmax(440px,0.95fr)]">
+    <main className="tickety-ambient min-h-svh p-3 sm:p-5 lg:p-6">
+      <div className="relative mx-auto grid min-h-[calc(100svh-1.5rem)] w-full max-w-[1440px] overflow-hidden rounded-xl border border-linen-400 bg-white shadow-[0_24px_80px_rgba(1,13,27,0.13)] before:absolute before:inset-x-0 before:top-0 before:z-20 before:h-[3px] before:[background:var(--brand-accent)] sm:min-h-[calc(100svh-2.5rem)] lg:min-h-[calc(100svh-3rem)] lg:grid-cols-[minmax(0,1.05fr)_minmax(440px,0.95fr)]">
         <section className="relative hidden overflow-hidden bg-[#010D1B] px-12 py-11 text-white lg:flex lg:flex-col" aria-label="Tickety OPS Tower product overview">
           <div className="absolute -right-24 -top-28 h-80 w-80 rounded-full bg-sky-500/15 blur-3xl" aria-hidden="true" />
           <div className="absolute -bottom-36 left-1/4 h-96 w-96 rounded-full bg-[#14B8A6]/10 blur-3xl" aria-hidden="true" />
@@ -138,16 +141,16 @@ export default function LoginPage() {
           </div>
         </section>
 
-        <section className="flex items-center justify-center bg-white px-6 py-10 sm:px-12 lg:px-16 xl:px-24">
+        <section className="flex items-center justify-center bg-white px-5 py-6 sm:px-12 sm:py-10 lg:px-16 xl:px-24">
           <div className="w-full max-w-md">
-            <div className="mb-10 lg:hidden">
+            <div className="mb-6 sm:mb-10 lg:hidden">
               <TicketyLogo size="xl" />
             </div>
 
-            <div className="mb-8">
-              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-semantic-primary">Secure workspace</p>
+            <div className="mb-5 sm:mb-8">
+              <p className="mb-3 hidden text-xs font-semibold uppercase tracking-[0.14em] text-semantic-primary sm:block">Secure workspace</p>
               <h1 className="text-3xl font-semibold tracking-[-0.03em] text-ink-700 sm:text-4xl">Welcome back</h1>
-              <p className="mt-3 text-sm leading-6 text-ink-500">Sign in to continue to your service operations workspace.</p>
+              <p className="mt-2 text-sm leading-5 text-ink-500 sm:mt-3 sm:leading-6">Sign in to your service operations workspace.</p>
             </div>
 
             {!ssoConfigLoaded && (
@@ -202,7 +205,7 @@ export default function LoginPage() {
               </div>
             )}
 
-            {ssoConfigLoaded && showPasswordLogin && <form onSubmit={handleSubmit} className="space-y-5" aria-busy={loading}>
+            {ssoConfigLoaded && showPasswordLogin && <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5" aria-busy={loading}>
               <div>
                 <label htmlFor="email" className="mb-2 block text-sm font-semibold text-ink-600">Work email</label>
                 <input
@@ -211,7 +214,7 @@ export default function LoginPage() {
                   type="email"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  className="input-base min-h-11 bg-white"
+                  className="min-h-11 w-full rounded-md border border-linen-500 bg-white px-3 text-base text-ink-700 placeholder:text-ink-400 focus:border-clay-500 focus:outline-none focus:ring-2 focus:ring-blue-200 sm:text-sm"
                   placeholder="you@example.com"
                   autoComplete="username"
                   inputMode="email"
@@ -221,21 +224,31 @@ export default function LoginPage() {
               </div>
 
               <div>
-                <div className="mb-2 flex items-baseline justify-between gap-4">
-                  <label htmlFor="password" className="text-sm font-semibold text-ink-600">Password</label>
-                  <span className="text-xs text-ink-400">Contact your administrator for access help</span>
+                <label htmlFor="password" className="mb-2 block text-sm font-semibold text-ink-600">Password</label>
+                <div className="flex items-center rounded-md border border-linen-500 bg-white focus-within:border-clay-500 focus-within:ring-2 focus-within:ring-blue-200">
+                  <input
+                    id="password"
+                    name="password"
+                    type={passwordVisible ? "text" : "password"}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    className="min-h-11 min-w-0 flex-1 rounded-md bg-white px-3 text-base text-ink-700 placeholder:text-ink-400 focus:outline-none sm:text-sm"
+                    placeholder="Enter your password"
+                    autoComplete="current-password"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                  />
+                  <IconButton
+                    type="button"
+                    size="lg"
+                    aria-controls="password"
+                    aria-label={passwordVisible ? "Hide password" : "Show password"}
+                    icon={passwordVisible ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
+                    disabled={loading || ssoLoading}
+                    onClick={() => setPasswordVisible(visible => !visible)}
+                  />
                 </div>
-                <input
-                  id="password"
-                  name="password"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  className="input-base min-h-11 bg-white"
-                  placeholder="Enter your password"
-                  autoComplete="current-password"
-                  required
-                />
               </div>
 
               <Button
@@ -250,9 +263,9 @@ export default function LoginPage() {
               </Button>
             </form>}
 
-            <div className="mt-8 flex items-start gap-3 rounded-xl border border-linen-400 bg-linen-100 px-4 py-3 text-xs leading-5 text-ink-500">
+            <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-linen-400 bg-linen-100 p-3 text-xs leading-5 text-ink-500 sm:mt-8 sm:gap-3 sm:px-4">
               <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-ink-400" aria-hidden="true" />
-              <p>Only use credentials issued by your organization. Your session is limited to the access assigned to your account.</p>
+              <p>Use your organization’s credentials. Contact your administrator if you need help signing in.</p>
             </div>
           </div>
         </section>
