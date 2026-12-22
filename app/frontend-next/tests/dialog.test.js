@@ -52,6 +52,7 @@ test("Escape, backdrop and close controls respect each dismissal mode", () => {
       });
       const backdrop = {};
       const { onMouseDown, onCancel } = dialog.props;
+      assert.equal(dialog.props.closedby, dismissible ? "closerequest" : "none");
       const press = { target: backdrop, currentTarget: backdrop, button: 0, preventDefault() {} };
       onMouseDown({ ...press, target: {} });
       onMouseDown({ ...press, button: 2 });
@@ -101,7 +102,13 @@ test("async confirmation blocks immediate dismissal until resolution and reports
       const [cancel, confirm] = descendants(dialog, "button");
       return { dialog, cancel, confirm };
     }
-    const completion = render().confirm.props.onClick();
+    const initial = render();
+    const completion = initial.confirm.props.onClick();
+    initial.dialog.props.onCancel({ preventDefault() {} });
+    initial.cancel.props.onClick();
+    initial.confirm.props.onClick();
+    assert.equal(calls, 1);
+    assert.deepEqual(changes, []);
     const busy = render();
     busy.dialog.props.onCancel({ preventDefault() {} });
     busy.cancel.props.onClick();

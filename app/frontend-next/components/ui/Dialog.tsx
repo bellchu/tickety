@@ -56,6 +56,7 @@ export function Dialog({
     <dialog
       ref={showDialog}
       role={role}
+      closedby={dismissible ? "closerequest" : "none"}
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
@@ -142,8 +143,10 @@ function OpenConfirmation({
   const [status, setStatus] = useState<"idle" | "submitting" | "failed">("idle");
   const pending = externalPending || status === "submitting";
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const submitting = useRef(false);
   const confirm = async () => {
-    if (pending) return;
+    if (pending || submitting.current) return;
+    submitting.current = true;
     try {
       const result = onConfirm();
       if (!result) return;
@@ -152,10 +155,12 @@ function OpenConfirmation({
       setStatus("idle");
     } catch {
       setStatus("failed");
+    } finally {
+      submitting.current = false;
     }
   };
   const requestClose = (nextOpen: boolean) => {
-    if (!pending) onOpenChange(nextOpen);
+    if (!pending && !submitting.current) onOpenChange(nextOpen);
   };
 
   return (
