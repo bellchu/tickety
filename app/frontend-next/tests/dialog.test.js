@@ -121,3 +121,17 @@ test("async confirmation blocks immediate dismissal until resolution and reports
     assert.deepEqual(changes, [false]);
   }
 });
+
+test("confirmations can name the pending action while preserving existing defaults", () => {
+  for (const [destructive, pendingLabel, expected] of [
+    [true, "Retiring…", "Retiring…"],
+    [true, undefined, "Removing…"],
+    [false, undefined, "Saving…"],
+  ]) {
+    const open = ConfirmDialog({ open: true, pending: true, destructive, pendingLabel });
+    const dialog = Dialog(open.type(open.props).props);
+    const [, confirm] = descendants(dialog, "button");
+    assert.equal(confirm.props.pending, true);
+    assert.equal(confirm.props.pendingLabel, expected);
+  }
+});

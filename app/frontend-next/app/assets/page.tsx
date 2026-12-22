@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Edit3, Laptop, Plus, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { Laptop, Plus, Search, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
 import { canManageOperationalRecords } from "@/lib/auth";
 import type { Asset, UserOut } from "@/lib/types";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
-import { Button, IconButton } from "@/components/ui/Button";
+import { AssetActions, assetLabel, type AssetActionHandlers } from "@/components/assets/AssetActions";
+import { Button } from "@/components/ui/Button";
 import { ConfirmDialog, Dialog } from "@/components/ui/Dialog";
 import { Alert, EmptyState, ErrorState, Skeleton } from "@/components/ui/Feedback";
 import { DataListCard, DataTable, DataTableViewport, ListText } from "@/components/ui";
@@ -32,7 +33,7 @@ export default function AssetsPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Asset | null>(null);
-  const [deleting, setDeleting] = useState<Asset | null>(null);
+  const [retiring, setRetiring] = useState<Asset | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
@@ -57,11 +58,7 @@ export default function AssetsPage() {
   });
   const usersQuery = useQuery({ queryKey: ["users", "asset-options"], queryFn: () => api.getUsersPage({ isActive: true, limit: 200 }), enabled: canManage });
 
-  const refreshAssets = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["assets"] }),
-    ]);
-  };
+  const refreshAssets = () => queryClient.invalidateQueries({ queryKey: ["assets"] });
 
   const createMut = useMutation({
     mutationFn: (payload: Partial<Asset>) => api.createAsset(payload),
@@ -79,12 +76,12 @@ export default function AssetsPage() {
       setNotice("Asset details updated.");
     },
   });
-  const deleteMut = useMutation({
-    mutationFn: (id: string) => api.deleteAsset(id),
-    onSuccess: async () => {
+  const retireMut = useMutation({
+    mutationFn: (asset: Asset) => api.deleteAsset(asset.id),
+    onSuccess: async (_, asset) => {
       await refreshAssets();
-      setDeleting(null);
-      setNotice("Asset retired while preserving its ticket and audit history.");
+      setRetiring(null);
+      setNotice(`${assetLabel(asset)} is now retired. Its ticket and audit history are still available.`);
     },
   });
 
@@ -97,9 +94,9 @@ export default function AssetsPage() {
 
       {notice && <Alert variant="success" title="Inventory updated">{notice}</Alert>}
       {authQuery.isError && <Alert variant="warning" title="Management access could not be verified">The inventory remains visible, but write controls are hidden until the session check succeeds.</Alert>}
-      {(deleteMut.isError || (canManage && usersQuery.isError)) && (
-        <Alert variant="danger" title="Some asset actions are unavailable">
-          {deleteMut.error instanceof Error ? deleteMut.error.message : "Could not load owners or complete the requested change. Try again."}
+      {canManage && usersQuery.isError && (
+        <Alert variant="danger" title="Could not load asset owners" action={<Button size="sm" variant="secondary" onClick={() => void usersQuery.refetch()} pending={usersQuery.isFetching} pendingLabel="Retrying…">Retry</Button>}>
+          Owner choices are unavailable until the directory reconnects.
         </Alert>
       )}
       {canManage && usersQuery.data?.hasMore && <Alert variant="info" title="Owner directory is truncated">The first 200 active accounts are available for asset ownership. Search the Agents directory before assigning an account outside this list.</Alert>}
@@ -131,7 +128,7 @@ export default function AssetsPage() {
             action={hasFilters ? <Button variant="secondary" onClick={() => { setAssetType(""); setStatus(""); setSearch(""); setDebouncedSearch(""); }}>Clear filters</Button> : canManage ? <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => setShowForm(true)}>Add asset</Button> : undefined}
           />
         ) : <>
-          <AssetResults assets={assets} canManage={canManage} onEdit={setEditing} onDelete={setDeleting} />
+          <AssetResults assets={assets} canManage={canManage} onEdit={setEditing} onRetire={(asset) => { setNotice(null); setRetiring(asset); }} />
           {assetsQuery.isFetchNextPageError && <Alert variant="danger" title="More assets could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void assetsQuery.fetchNextPage()}>Retry</Button>}>The assets already shown remain available.</Alert>}
           {assetsQuery.hasNextPage && !assetsQuery.isFetchNextPageError && <div className="flex justify-center pt-2"><Button variant="secondary" onClick={() => void assetsQuery.fetchNextPage()} pending={assetsQuery.isFetchingNextPage} pendingLabel="Loading more…">Load more assets</Button></div>}
         </>}
@@ -143,22 +140,102 @@ export default function AssetsPage() {
         onSubmit={(payload) => editing ? updateMut.mutate({ id: editing.id, payload }) : createMut.mutate(payload)}
         pending={createMut.isPending || updateMut.isPending} error={createMut.error || updateMut.error}
       />}
-      {canManage && <ConfirmDialog
-        open={Boolean(deleting)} onOpenChange={(open) => { if (!open) { setDeleting(null); deleteMut.reset(); } }}
-        title="Retire asset?" description={<><strong>{deleting?.name}</strong> will leave active service while its ticket and audit history remain intact.</>}
-        confirmLabel="Retire asset" destructive pending={deleteMut.isPending} onConfirm={() => { if (deleting) deleteMut.mutate(deleting.id); }}
-      />}
+      {canManage && retiring && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setRetiring(null);
+              retireMut.reset();
+            }
+          }}
+          title="Retire asset?"
+          description={<><strong>{assetLabel(retiring)}</strong> will leave active service while its ticket and audit history remain intact.</>}
+          confirmLabel="Retire asset"
+          pendingLabel="Retiring…"
+          destructive
+          pending={retireMut.isPending}
+          onConfirm={async () => { await retireMut.mutateAsync(retiring); }}
+        />
+      )}
     </PageFrame>
   );
 }
 
 function AssetSkeleton() { return <div className="card-surface space-y-3 p-4" aria-label="Loading asset inventory">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-14" />)}</div>; }
 
-function AssetResults({ assets, canManage, onEdit, onDelete }: { assets: Asset[]; canManage: boolean; onEdit: (asset: Asset) => void; onDelete: (asset: Asset) => void }) {
-  return <>
-    <div className="grid gap-3 md:hidden">{assets.map((asset) => <DataListCard key={asset.id}><div className="flex min-w-0 items-start justify-between gap-3"><div className="min-w-0 flex-1"><ListText text={asset.name} lines={2} className="font-semibold leading-5 text-ink-700" /><ListText text={`${asset.asset_tag || "No asset tag"} · ${asset.asset_type}`} lines={2} className="mt-1 text-xs text-ink-400" /></div><Badge className="shrink-0" variant={statusVariant(asset.status)} dot>{asset.status}</Badge></div><dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-linen-300 pt-3 text-xs"><div className="min-w-0"><dt className="text-ink-400">Owner</dt><dd className="mt-1"><ListText text={asset.owner_name || "Unassigned"} lines={2} className="text-ink-600" /></dd></div><div className="min-w-0"><dt className="text-ink-400">Location</dt><dd className="mt-1"><ListText text={asset.location || "Not recorded"} lines={2} className="text-ink-600" /></dd></div><div className="min-w-0"><dt className="text-ink-400">Vendor / model</dt><dd className="mt-1"><ListText text={[asset.vendor, asset.model].filter(Boolean).join(" · ") || "Not recorded"} lines={3} className="text-ink-600" /></dd></div>{canManage && <div className="flex items-end justify-end gap-1"><IconButton size="sm" icon={<Edit3 className="h-4 w-4" />} aria-label={`Edit ${asset.name}`} onClick={() => onEdit(asset)} /><IconButton size="sm" icon={<Trash2 className="h-4 w-4" />} aria-label={`Remove ${asset.name}`} onClick={() => onDelete(asset)} /></div>}</dl></DataListCard>)}</div>
-    <DataTableViewport label="Asset inventory" className="card-surface hidden md:block"><DataTable className="min-w-[720px]"><colgroup><col className="w-[28%]" /><col className="w-[18%]" /><col className="w-[24%]" /><col className="w-[20%]" />{canManage && <col className="w-[10%]" />}</colgroup><thead><tr className="border-b border-linen-300 bg-linen-100 text-[11px] uppercase tracking-[0.12em] text-ink-400"><th className="px-4 py-3 font-semibold">Asset</th><th className="px-4 py-3 font-semibold">Classification</th><th className="px-4 py-3 font-semibold">Assignment</th><th className="px-4 py-3 font-semibold">Make / model</th>{canManage && <th className="px-4 py-3 text-right font-semibold"><span className="sr-only">Actions</span></th>}</tr></thead><tbody>{assets.map((asset) => <tr key={asset.id} className="border-b border-linen-200 last:border-0 hover:bg-linen-100"><td className="px-4 py-3"><ListText text={asset.name} lines={2} className="font-semibold leading-5 text-ink-700" /><ListText text={asset.asset_tag || "No tag"} lines={1} className="mt-1 text-xs text-ink-400" /></td><td className="px-4 py-3"><ListText text={asset.asset_type} lines={2} className="text-xs font-medium text-ink-600" /><Badge className="mt-2" variant={statusVariant(asset.status)} dot>{asset.status}</Badge></td><td className="px-4 py-3"><ListText text={asset.owner_name || "Unassigned"} lines={2} className="text-xs font-medium text-ink-600" /><ListText text={asset.location || "Location not recorded"} lines={2} className="mt-1 text-[11px] text-ink-400" /></td><td className="px-4 py-3"><ListText text={[asset.vendor, asset.model].filter(Boolean).join(" · ") || "—"} lines={3} className="text-xs leading-5 text-ink-600" /></td>{canManage && <td className="px-4 py-3"><div className="flex justify-end gap-1"><IconButton size="sm" icon={<Edit3 className="h-4 w-4" />} aria-label={`Edit ${asset.name}`} onClick={() => onEdit(asset)} /><IconButton size="sm" icon={<Trash2 className="h-4 w-4" />} aria-label={`Remove ${asset.name}`} onClick={() => onDelete(asset)} /></div></td>}</tr>)}</tbody></DataTable></DataTableViewport>
-  </>;
+function AssetResults({ assets, canManage, ...actions }: AssetActionHandlers & { assets: Asset[]; canManage: boolean }) {
+  return (
+    <>
+      <div className="grid gap-3 md:hidden">
+        {assets.map((asset) => (
+          <DataListCard key={asset.id}>
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <div className="min-w-0">
+                <ListText text={asset.name} lines={2} className="font-semibold leading-5 text-ink-700" />
+                <ListText text={`${asset.asset_tag || "No asset tag"} · ${asset.asset_type}`} lines={2} className="mt-1 text-xs text-ink-400" />
+              </div>
+              <Badge className="shrink-0" variant={statusVariant(asset.status)} dot>{asset.status}</Badge>
+            </div>
+            <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-linen-300 pt-3 text-xs">
+              <div className="min-w-0">
+                <dt className="text-ink-500">Owner</dt>
+                <dd className="mt-1"><ListText text={asset.owner_name || "Unassigned"} lines={2} className="text-ink-600" /></dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-ink-500">Location</dt>
+                <dd className="mt-1"><ListText text={asset.location || "Not recorded"} lines={2} className="text-ink-600" /></dd>
+              </div>
+              <div className="col-span-2 min-w-0">
+                <dt className="text-ink-500">Vendor / model</dt>
+                <dd className="mt-1"><ListText text={[asset.vendor, asset.model].filter(Boolean).join(" · ") || "Not recorded"} lines={3} className="text-ink-600" /></dd>
+              </div>
+            </dl>
+            {canManage && <AssetActions asset={asset} {...actions} />}
+          </DataListCard>
+        ))}
+      </div>
+      <DataTableViewport label="Asset inventory" className="card-surface hidden md:block">
+        <DataTable className="min-w-[720px]">
+          <colgroup>
+            <col /><col /><col /><col />
+            {canManage && <col className="w-48" />}
+          </colgroup>
+          <thead>
+            <tr className="border-b border-linen-300 bg-linen-100 text-[11px] uppercase tracking-[0.12em] text-ink-400">
+              <th className="px-4 py-3 font-semibold">Asset</th>
+              <th className="px-4 py-3 font-semibold">Type / status</th>
+              <th className="px-4 py-3 font-semibold">Assignment</th>
+              <th className="px-4 py-3 font-semibold">Make / model</th>
+              {canManage && <th className="px-4 py-3 font-semibold">Actions</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {assets.map((asset) => (
+              <tr key={asset.id} className="border-b border-linen-200 last:border-0 hover:bg-linen-100">
+                <td className="px-4 py-3">
+                  <ListText text={asset.name} lines={2} className="font-semibold leading-5 text-ink-700" />
+                  <ListText text={asset.asset_tag || "No tag"} lines={1} className="mt-1 text-xs text-ink-400" />
+                </td>
+                <td className="px-4 py-3">
+                  <ListText text={asset.asset_type} lines={2} className="text-xs font-medium text-ink-600" />
+                  <Badge className="mt-2" variant={statusVariant(asset.status)} dot>{asset.status}</Badge>
+                </td>
+                <td className="px-4 py-3">
+                  <ListText text={asset.owner_name || "Unassigned"} lines={2} className="text-xs font-medium text-ink-600" />
+                  <ListText text={asset.location || "Location not recorded"} lines={2} className="mt-1 text-[11px] text-ink-400" />
+                </td>
+                <td className="px-4 py-3">
+                  <ListText text={[asset.vendor, asset.model].filter(Boolean).join(" · ") || "—"} lines={3} className="text-xs leading-5 text-ink-600" />
+                </td>
+                {canManage && <td className="px-4 py-3"><AssetActions asset={asset} {...actions} /></td>}
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
+      </DataTableViewport>
+    </>
+  );
 }
 
 function AssetFormDialog({ open, asset, users, onClose, onSubmit, pending, error }: { open: boolean; asset: Asset | null; users: UserOut[]; onClose: () => void; onSubmit: (payload: Partial<Asset>) => void; pending: boolean; error: unknown }) {

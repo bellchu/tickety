@@ -118,6 +118,7 @@ export interface ConfirmDialogProps {
   description: ReactNode;
   onConfirm: () => void | Promise<void>;
   confirmLabel?: string;
+  pendingLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
   pending?: boolean;
@@ -135,6 +136,7 @@ function OpenConfirmation({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   destructive = false,
+  pendingLabel = destructive ? "Removing…" : "Saving…",
   pending: externalPending = false,
 }: Omit<ConfirmDialogProps, "open">) {
   const [status, setStatus] = useState<"idle" | "submitting" | "failed">("idle");
@@ -184,7 +186,7 @@ function OpenConfirmation({
             variant={destructive ? "destructive" : "primary"}
             onClick={confirm}
             pending={pending}
-            pendingLabel={destructive ? "Removing…" : "Saving…"}
+            pendingLabel={pendingLabel}
           >
             {confirmLabel}
           </Button>
