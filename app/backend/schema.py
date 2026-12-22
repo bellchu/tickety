@@ -1164,6 +1164,7 @@ class UserExternalIdentityLinkOut(BaseModel):
 
 class UserExternalIdentityLinkUpdate(StrictWriteModel):
     external_user_id: str = Field(..., min_length=1, max_length=36)
+    expected_external_user_id: Optional[str] = Field(None, min_length=1, max_length=36)
 
 
 class AgentWorkspaceTeam(BaseModel):

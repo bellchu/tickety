@@ -338,10 +338,13 @@ export const api = {
     }));
     return pages.flat();
   },
-  setAgentIdentityLink: (userId: string, externalUserId: string) =>
+  setAgentIdentityLink: (userId: string, externalUserId: string, expectedExternalUserId: string | null) =>
     fetchAPI<import("./types").UserExternalIdentityLink>(
       `/admin/agent-identity-links/${encodeURIComponent(userId)}`,
-      { method: "PUT", body: JSON.stringify({ external_user_id: externalUserId }) },
+      {
+        method: "PUT",
+        body: JSON.stringify({ external_user_id: externalUserId, expected_external_user_id: expectedExternalUserId }),
+      },
     ),
   deleteAgentIdentityLink: (link: Pick<import("./types").UserExternalIdentityLink, "id" | "user_id" | "external_user_id">) =>
     fetchAPI<{ status: string; user_id: string; link_id: number }>(

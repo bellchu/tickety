@@ -6114,7 +6114,7 @@ async def set_agent_identity_link(
     db: Session = Depends(get_db),
     actor: UserRecord = Depends(require_authenticated_role("admin")),
 ):
-    user = db.query(UserRecord).filter(UserRecord.id == user_id).first()
+    user = db.query(UserRecord).filter(UserRecord.id == user_id).with_for_update().first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     if (user.role or "").lower() not in {"agent", "supervisor", "admin"}:
@@ -6140,8 +6140,13 @@ async def set_agent_identity_link(
         UserExternalIdentityLinkRecord.user_id == user.id,
         UserExternalIdentityLinkRecord.binding_id == external_user.binding_id,
         UserExternalIdentityLinkRecord.provider == external_user.provider,
-    ).first()
+    ).with_for_update().first()
     previous_external_user_id = link.external_user_id if link else None
+    if (
+        "expected_external_user_id" in payload.model_fields_set
+        and payload.expected_external_user_id != previous_external_user_id
+    ):
+        raise HTTPException(status_code=409, detail="The work identity changed. Review the current mapping.")
     if previous_external_user_id and previous_external_user_id != external_user.id:
         try:
             directory_service.unlink_external_user_identity(

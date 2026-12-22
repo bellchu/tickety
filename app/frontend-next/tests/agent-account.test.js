@@ -91,6 +91,7 @@ test("closing the editor unmounts drafts and saving blocks dismissal before the 
     "lucide-react": require("lucide-react"),
     "@/lib/agent-search": loadPureTs("agent-search.ts"),
     "@/components/ui/SearchField": { SearchField: "search-field" },
+    "@/components/admin/AgentLinkDialog": { AgentLinkDialog: "agent-link-dialog" },
     "@/components/admin/AgentAccessDialog": { AgentAccessDialog: "agent-access-dialog" },
     "@/components/admin/AgentActions": { AgentActions: "agent-actions" },
     "@/components/ui": { Button: "button", Dialog: "dialog" },

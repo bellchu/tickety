@@ -511,3 +511,15 @@ test("unlink sends the exact account, link and confirmed external identity", asy
     }
   }
 });
+
+test("link specifies the reviewed identity or an explicitly empty mapping", async (t) => {
+  const { api } = loadApi();
+  const request = t.mock.method(global, "fetch", async () => new Response("{}"));
+  for (const expected of [null, "original", "東京 #+%"]) {
+    await api.setAgentIdentityLink("agent / 2", "candidate", expected);
+    const [path, options] = request.mock.calls.at(-1).arguments;
+    assert.equal(options.method, "PUT");
+    assert.equal(path, "/api/admin/agent-identity-links/agent%20%2F%202");
+    assert.deepEqual(JSON.parse(options.body), { external_user_id: "candidate", expected_external_user_id: expected });
+  }
+});

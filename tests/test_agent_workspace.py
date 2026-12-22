@@ -628,6 +628,33 @@ class AgentWorkspaceTests(unittest.TestCase):
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0]["user_id"], "agent-local")
 
+    def test_link_checks_the_reviewed_mapping_before_changing_work_visibility(self):
+        self._as_admin()
+        path = "/admin/agent-identity-links/agent-local"
+
+        def save(expected, selected):
+            return self.client.put(path, json={
+                "external_user_id": selected,
+                "expected_external_user_id": expected,
+            })
+
+        alice = "external-alice"
+        bob = "external-bob"
+        self.assertEqual(save(alice, bob).status_code, 409)
+        self.assertEqual(save("", bob).status_code, 422)
+        original = save(None, alice)
+        self.assertEqual(original.status_code, 200, original.text)
+        for stale in (None, bob, "unknown"):
+            with self.subTest(stale=stale):
+                response = save(stale, bob)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(self.client.get("/admin/agent-identity-links").json(), [original.json()])
+        replacement = save(alice, bob)
+        self.assertEqual(replacement.status_code, 200, replacement.text)
+        self.assertEqual(replacement.json()["external_user_id"], bob)
+        self.assertEqual(save(alice, alice).status_code, 409)
+        self.assertEqual(self.client.get("/admin/agent-identity-links").json(), [replacement.json()])
+
     def test_unlink_requires_the_confirmed_identity_even_when_the_link_id_is_reused(self):
         self._as_admin()
         path = "/admin/agent-identity-links/agent-local"

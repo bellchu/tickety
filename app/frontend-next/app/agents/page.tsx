@@ -10,6 +10,7 @@ import { agentSearch, rosterCount } from "@/lib/agent-search";
 import { providerSelection } from "@/lib/agent-identity";
 import { accountChanges, accountDraft, type AccountSave } from "@/lib/agent-account";
 import type { UserExternalIdentityLink, UserOut } from "@/lib/types";
+import { AgentLinkDialog, type AgentLinkChange } from "@/components/admin/AgentLinkDialog";
 import { AgentAccessDialog, type AgentAccessChange } from "@/components/admin/AgentAccessDialog";
 import { SearchField } from "@/components/ui/SearchField";
 import { AgentActions } from "@/components/admin/AgentActions";
@@ -34,7 +35,6 @@ function initials(name: string) {
 }
 
 export default function AgentsPage() {
-  const queryClient = useQueryClient();
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const canManageUsers = canAccessAdministration(authQuery.data);
   const isDemoMode = isDemoContext(authQuery.data);
@@ -86,15 +86,6 @@ export default function AgentsPage() {
     enabled: canSearch,
   });
 
-  const setIdentityMutation = useMutation({
-    mutationFn: ({ userId, externalUserId }: { userId: string; externalUserId: string }) => api.setAgentIdentityLink(userId, externalUserId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] });
-      setLinking(null);
-      setNotice({ message: "Provider work identity linked. Personal and team inboxes will use provider-authoritative assignment." });
-    },
-  });
-
   const activeUsers = useMemo(
     () => usersQuery.data?.pages.flatMap((page) => page.users) ?? [],
     [usersQuery.data],
@@ -133,7 +124,7 @@ export default function AgentsPage() {
     <AgentActions
       user={user}
       disabled={!hasIdentitySnapshot}
-      onLink={() => { setIdentityMutation.reset(); setLinking(user); }}
+      onLink={() => setLinking(user)}
       onEdit={() => setAccount(user)}
       onDeactivate={() => setAccessChange({ action: "deactivate", user })}
     />
@@ -369,14 +360,12 @@ export default function AgentsPage() {
           user={linking}
           existingLinks={linksByUser.get(linking.id) || []}
           allLinks={identityLinksQuery.data || []}
-          onOpenChange={(open) => {
-            if (open) return;
+          rosterRef={activeHeading}
+          onClose={() => setLinking(null)}
+          onSaved={(message) => {
             setLinking(null);
-            setIdentityMutation.reset();
+            setNotice({ message, section: "active" });
           }}
-          onSubmit={(externalUserId) => setIdentityMutation.mutate({ userId: linking.id, externalUserId })}
-          pending={setIdentityMutation.isPending}
-          error={setIdentityMutation.error}
         />
       )}
       {accessChange && (
@@ -439,16 +428,17 @@ function WorkIdentity({ links, state }: { links: UserExternalIdentityLink[]; sta
 }
 
 function WorkIdentityDialog({
-  user, existingLinks, allLinks, onOpenChange, onSubmit, pending, error,
+  user, existingLinks, allLinks, rosterRef, onClose, onSaved,
 }: {
   user: UserOut;
   existingLinks: UserExternalIdentityLink[];
   allLinks: UserExternalIdentityLink[];
-  onOpenChange: (open: boolean) => void;
-  onSubmit: (externalUserId: string) => void;
-  pending: boolean;
-  error: unknown;
+  rosterRef: React.RefObject<HTMLElement | null>;
+  onClose: () => void;
+  onSaved: (message: string) => void;
 }) {
+  const [review, setReview] = useState<AgentLinkChange | null>(null);
+  const [conflict, setConflict] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [unlinking, setUnlinking] = useState<UserExternalIdentityLink | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -495,31 +485,31 @@ function WorkIdentityDialog({
   const { choices, selected, replacing } = providerSelection(
     ready ? externalQuery.data.users : [], allLinks, user.id, selectedId,
   );
-  const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
   const picker = (
     <Dialog
       open
-      onOpenChange={onOpenChange}
+      onOpenChange={(open) => { if (!open) onClose(); }}
       title="Link provider work identity"
-      description={`Choose the provider identity for ${user.name}. This determines which tickets appear in their inbox.`}
-      dismissible={!pending}
-      closeOnBackdrop={!pending}
+      description={`${user.name} (${user.email || user.id})`}
       footer={(
         <>
-          <Button variant="secondary" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button
-            disabled={!selected || pending}
-            pending={pending}
-            pendingLabel="Linking…"
-            onClick={() => selected && onSubmit(selected.id)}
+            disabled={!selected}
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              if (!selected) return;
+              returnFocusRef.current = event.currentTarget;
+              setReview({ selected, replacing });
+            }}
           >
-            {replacing ? "Replace identity" : "Link identity"}
+            {replacing ? "Review replacement" : "Review link"}
           </Button>
         </>
       )}
     >
       <div className="space-y-4">
-        {errorMessage && <Alert variant="danger" title="Identity was not changed">{errorMessage}</Alert>}
+        {conflict && <Alert variant="danger" title="Identity was not changed">{conflict}</Alert>}
         {unlink.isSuccess && <Alert variant="success">Unlinked {unlink.variables.external_name} from {user.name}.</Alert>}
         {!unlinking && unlink.isError && <Alert variant="danger" title="Could not unlink identity">{unlink.error.message}</Alert>}
         {existingLinks.length > 0 && (
@@ -536,10 +526,11 @@ function WorkIdentityDialog({
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={pending || syncMutation.isPending}
+                    disabled={syncMutation.isPending}
                     aria-label={`Unlink ${link.external_name} (${link.provider} #${link.external_id}) from ${user.name}`}
                     leadingIcon={<Unlink className="h-4 w-4" />}
                     onClick={(event) => {
+                      setConflict("");
                       unlink.reset();
                       returnFocusRef.current = event.currentTarget;
                       setUnlinking(link);
@@ -562,8 +553,8 @@ function WorkIdentityDialog({
               value={directorySearchInput}
               aria-invalid={tooLong}
               aria-describedby={tooLong ? "provider-search-error" : undefined}
-              disabled={pending}
               onChange={(event) => {
+                setConflict("");
                 setDirectorySearchInput(event.target.value);
                 setSelectedId("");
               }}
@@ -576,12 +567,15 @@ function WorkIdentityDialog({
           <select
             className="input-base min-h-10"
             value={selected?.id ?? ""}
-            onChange={(event) => setSelectedId(event.target.value)}
-            disabled={!choices.length || pending}
+            onChange={(event) => {
+              setConflict("");
+              setSelectedId(event.target.value);
+            }}
+            disabled={!choices.length}
           >
             <option value="">{loading && !tooLong ? "Loading provider agents…" : "Select an agent identity"}</option>
             {choices.map(external => (
-              <option key={external.id} value={external.id}>{external.name} · {external.email || external.external_id}</option>
+              <option key={external.id} value={external.id}>{external.name} · {external.provider} #{external.external_id} · {external.binding_id}</option>
             ))}
           </select>
         </Field>
@@ -589,7 +583,8 @@ function WorkIdentityDialog({
           <div role="status" className="rounded-lg border border-linen-300 bg-linen-100 p-3 text-sm text-ink-600 [overflow-wrap:anywhere]">
             <p className="font-semibold text-ink-700">{selected.name} · {selected.provider} #{selected.external_id}</p>
             {selected.email && <p>{selected.email}</p>}
-            {replacing && <p className="mt-2 font-medium">This will replace {replacing.external_name} for {user.name}.</p>}
+            <p className="text-xs">Integration {selected.binding_id}</p>
+            {replacing && <p className="mt-2 font-medium">Replaces {replacing.external_name} ({replacing.provider} #{replacing.external_id}).</p>}
           </div>
         )}
         {!tooLong && !loading && externalQuery.isError && (
@@ -606,12 +601,12 @@ function WorkIdentityDialog({
         <Button
           size="sm"
           variant="secondary"
-          disabled={pending}
           leadingIcon={<RefreshCw className="h-3.5 w-3.5" />}
           pending={syncMutation.isPending}
           pendingLabel="Refreshing…"
           onClick={() => {
             setSelectedId("");
+            setConflict("");
             syncMutation.mutate();
           }}
         >
@@ -624,6 +619,24 @@ function WorkIdentityDialog({
   return (
     <>
       {picker}
+      {review && (
+        <AgentLinkDialog
+          change={review}
+          user={user}
+          returnFocusRef={returnFocusRef}
+          onCancel={() => setReview(null)}
+          onConflict={(message) => {
+            returnFocusRef.current = searchRef.current;
+            setSelectedId("");
+            setConflict(message);
+            setReview(null);
+          }}
+          onSaved={(message) => {
+            returnFocusRef.current = rosterRef.current;
+            onSaved(message);
+          }}
+        />
+      )}
       {unlinking && (
         <ConfirmDialog
           open
