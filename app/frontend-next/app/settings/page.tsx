@@ -621,21 +621,19 @@ export default function SettingsPage() {
             </div>
           </Field>
 
-          <Field label={<DeploymentManagedLabel label="Default Model" managed={productionOperationalSettingsReadOnly} />}>
-            {activeProvider ? (
-              <fieldset disabled={productionOperationalSettingsReadOnly} className="contents">
-                <SearchableSelect
-                  value={form.DEFAULT_MODEL || ""}
-                  options={activeProvider.models || []}
-                  onChange={(v) => handleChange("DEFAULT_MODEL", v)}
-                  placeholder={activeProvider.model_hint || "Select or search for a model…"}
-                  disabled={productionOperationalSettingsReadOnly}
-                />
-              </fieldset>
-            ) : (
-              <input type="text" value={form.DEFAULT_MODEL || ""} onChange={(e) => handleChange("DEFAULT_MODEL", e.target.value)} placeholder="model id" className="input-base" disabled={productionOperationalSettingsReadOnly} />
-            )}
-          </Field>
+          <div className="space-y-1.5">
+            <label htmlFor="default-model" className="block text-sm font-medium text-ink-600">
+              <DeploymentManagedLabel label="Default Model" managed={productionOperationalSettingsReadOnly} />
+            </label>
+            <SearchableSelect
+              id="default-model"
+              value={form.DEFAULT_MODEL || ""}
+              options={activeProvider?.models ?? []}
+              onChange={(value) => handleChange("DEFAULT_MODEL", value)}
+              placeholder={activeProvider?.model_hint || (activeProvider ? "Select or search for a model…" : "Model ID")}
+              disabled={productionOperationalSettingsReadOnly}
+            />
+          </div>
 
           <div className="flex items-center justify-between">
             <span className={cn("text-xs", refreshMut.isError ? "text-rust-600" : "text-ink-500")} role={refreshMut.isError ? "alert" : undefined}>
@@ -1403,7 +1401,7 @@ function SettingsTabPanel({ tab, children }: { tab: SettingsTabId; children: Rea
       id={`settings-panel-${tab}`}
       role="tabpanel"
       aria-labelledby={`settings-tab-${tab}`}
-      className="scroll-mt-36 space-y-8"
+      className="scroll-mt-36 space-y-8 [&_:is(button,input,select,textarea,a)]:scroll-mt-44 [&_:is(button,input,select,textarea,a)]:scroll-mb-32 sm:[&_:is(button,input,select,textarea,a)]:scroll-mt-36 sm:[&_:is(button,input,select,textarea,a)]:scroll-mb-24"
     >
       {children}
     </div>
