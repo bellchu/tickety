@@ -14,6 +14,7 @@ const SECTION_TABS: Record<string, SettingsTabId> = {
   "settings-ai-maintenance": "ai",
   "settings-categories": "workspace",
   "settings-notifications": "workspace",
+  "settings-sla": "integrations",
   "settings-directory": "integrations",
   "settings-system": "ai",
 };

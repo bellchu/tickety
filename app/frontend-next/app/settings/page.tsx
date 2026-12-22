@@ -21,6 +21,8 @@ import {
   Mail, ChevronLeft, ChevronRight, Route,
 } from "lucide-react";
 import { MODEL_PROVIDERS, modelProviderId, switchModelProvider, validModelId, type ModelChoices } from "@/lib/model-options";
+import { SlaTargets } from "@/components/settings/SlaTargets";
+import { slaDefaults, slaErrors, slaTargets } from "@/lib/sla-targets";
 import { OrganizationFields } from "@/components/settings/OrganizationFields";
 import { organizationErrors, organizationFields } from "@/lib/organization-settings";
 import { useOptionCreation } from "@/components/settings/TicketOptionCreator";
@@ -118,6 +120,7 @@ export default function SettingsPage() {
   const { data: version } = useQuery({ queryKey: ["version"], queryFn: api.getVersion, staleTime: Infinity });
   const baselineForm = useMemo<Partial<SettingsType>>(() => ({
     ...data,
+    ...slaDefaults(data),
     ITSM_PROVIDER: data?.ITSM_PROVIDER || "freshservice",
   }), [data]);
   const [draft, setDraft] = useState<SettingsDraft>({});
@@ -267,12 +270,14 @@ export default function SettingsPage() {
   const payload = settingsPayload(baselineForm, effectiveDraft);
   const invalidModel = draft.DEFAULT_MODEL !== undefined && !validModelId(draft.DEFAULT_MODEL);
   const brandingErrors = organizationErrors(baselineForm, draft);
-  const invalidField = organizationFields.find(({ key }) => brandingErrors[key]);
+  const targetErrors = slaErrors(baselineForm, draft);
+  const invalidTarget = slaTargets.find(({ key }) => targetErrors[key]);
+  const invalidField = invalidTarget ?? organizationFields.find(({ key }) => brandingErrors[key]);
   const canSave = !invalidField && !invalidModel && Object.keys(payload).length > 0;
-  const reviewOrganization = () => {
+  const reviewField = () => {
     if (!invalidField) return;
-    window.history.replaceState(window.history.state, "", "#settings-workspace");
-    setDestination({ tab: "workspace", target: `settings-${invalidField.key}` });
+    window.history.replaceState(window.history.state, "", invalidTarget ? "#settings-sla" : "#settings-workspace");
+    setDestination({ tab: invalidTarget ? "integrations" : "workspace", target: `settings-${invalidField.key}` });
   };
 
   const handleProviderChange = (id: (typeof MODEL_PROVIDERS)[number]) => {
@@ -770,21 +775,8 @@ export default function SettingsPage() {
           </label>
           <AtlassianSyncPanel provider="Confluence" ready={confluenceReady} dirty={isDirty} />
         </SettingsSection>
-        <SettingsSection title="SLA Targets" subtitle="Set resolution time targets per priority level. Used by SLA clocks and escalation risk scoring.">
-          <div className="grid grid-cols-1 gap-4 xs:grid-cols-2 md:grid-cols-4">
-            {[["SLA_P1_HOURS", "P1 (Critical)", "4"], ["SLA_P2_HOURS", "P2 (High)", "24"], ["SLA_P3_HOURS", "P3 (Normal)", "72"], ["SLA_P4_HOURS", "P4 (Low)", "168"]].map(([key, label, def]) => (
-              <label key={key} className="block space-y-1.5">
-                <span className="text-sm font-medium text-ink-600">{label}</span>
-                <div className="flex items-center gap-2">
-                  <input type="number" min={1} max={720} value={(form[key as keyof SettingsType] as string) || def} onChange={(e) => handleChange(key as keyof SettingsType, e.target.value)} placeholder={def} className="input-base" />
-                  <span className="text-xs text-ink-400 shrink-0">hrs</span>
-                </div>
-              </label>
-            ))}
-          </div>
-          <p className="text-xs text-ink-400">
-            Tickets past their SLA window automatically get +15 escalation risk. At half their SLA they get +8.
-          </p>
+        <SettingsSection id="settings-sla" title="SLA Targets" subtitle="Set resolution targets from 1 to 720 whole hours. A target set for a priority in Workspace takes precedence.">
+          <SlaTargets values={form} baseline={baselineForm} errors={targetErrors} onChange={handleChange} />
         </SettingsSection>
 
         <ExternalDirectory />
@@ -1004,9 +996,9 @@ export default function SettingsPage() {
         <SettingsSaveBar
           dirty={isDirty}
           canSave={canSave}
-          onReview={invalidField ? reviewOrganization : undefined}
+          onReview={invalidField ? reviewField : undefined}
           blockedReason={invalidField
-            ? `Review ${invalidField.label}`
+            ? `Review ${invalidField.label}${invalidTarget ? " SLA" : ""}`
             : invalidModel ? "Enter a valid model ID in AI settings." : undefined}
           pending={mutation.isPending}
           saved={mutation.isSuccess}

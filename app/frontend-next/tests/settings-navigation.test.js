@@ -10,6 +10,7 @@ test("each settings tab and nested link resolves to its own visible section", ()
     ["settings-ai-maintenance", "ai"],
     ["settings-categories", "workspace"],
     ["settings-notifications", "workspace"],
+    ["settings-sla", "integrations"],
     ["settings-directory", "integrations"],
   ];
   for (const [target, tab] of sections) {
