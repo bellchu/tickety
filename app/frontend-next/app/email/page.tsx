@@ -17,11 +17,10 @@ import { EmailSendBar, useEmailDelivery } from "@/components/email/EmailDelivery
 import { EmailDraftField } from "@/components/email/EmailDraftField";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 import { api } from "@/lib/api";
+import { MAX_RECIPIENTS, recipientSelection } from "@/lib/email-recipients";
 import { emailText } from "@/lib/email-text";
 import type { EmailAudience, EmailRecipient } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const MAX_RECIPIENTS = 50;
 
 function canUseEmail(context: Awaited<ReturnType<typeof api.getAuthMe>> | undefined) {
   if (!context || context.auth_kind !== "session" || !context.is_active) return false;
@@ -58,9 +57,13 @@ export default function EmailPage() {
     setBody(emailText("body", ""));
   });
 
-  const selectedIds = useMemo(() => new Set(selected.map((recipient) => recipient.id)), [selected]);
   const directory = !search.valid || searchPending || recipientsQuery.isError ? undefined : recipientsQuery.data;
   const recipients = directory?.recipients ?? [];
+  const selection = useMemo(() => recipientSelection(selected, directory?.recipients ?? []), [selected, directory]);
+  const directoryStatus = !search.valid ? "Search paused"
+    : directory ? `${directory.total}${directory.truncated ? "+" : ""} matching`
+    : recipientsQuery.isError && !searchPending ? "Directory unavailable"
+    : "Loading directory…";
   const configured = statusQuery.isSuccess && statusQuery.data.configured;
   const canSend = configured && selected.length > 0 && subject.valid && body.valid && !delivery.pending;
   const isAdmin = authQuery.data?.role.toLowerCase() === "admin";
@@ -95,21 +98,37 @@ export default function EmailPage() {
     });
   };
 
-  const selectVisible = () => {
+  function addMatches() {
+    if (!selection.additions.length) return;
     delivery.clearNotice();
-    setSelected((current) => {
-      const next = [...current];
-      const ids = new Set(next.map((recipient) => recipient.id));
-      for (const recipient of recipients) {
-        if (next.length >= MAX_RECIPIENTS) break;
-        if (!ids.has(recipient.id)) {
-          ids.add(recipient.id);
-          next.push(recipient);
-        }
-      }
-      return next;
-    });
-  };
+    setSelected([...selected, ...selection.additions]);
+  }
+
+  function focusRecipient(recipient?: EmailRecipient) {
+    const target = document.getElementById(recipient ? `remove-${recipient.id}` : "email-search");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: recipient ? "nearest" : "center" });
+  }
+
+  function renderRecipient(recipient: EmailRecipient) {
+    return (
+      <button
+        key={recipient.id}
+        id={`remove-${recipient.id}`}
+        type="button"
+        onClick={() => {
+          const index = selected.indexOf(recipient);
+          focusRecipient(selected[index - 1] ?? selected[1]);
+          toggleRecipient(recipient);
+        }}
+        className="inline-flex min-h-8 max-w-full scroll-mt-20 items-center gap-1 rounded-full border border-clay-400/30 bg-clay-50 px-2 py-1 text-xs font-medium text-clay-700"
+        aria-label={`Remove ${recipient.name} (${recipient.email})`}
+      >
+        <span className="min-w-0 [overflow-wrap:anywhere]">{recipient.name}</span>
+        <X className="h-3 w-3 shrink-0" aria-hidden="true" />
+      </button>
+    );
+  }
 
   if (authQuery.isLoading) {
     return <PageFrame className="max-w-6xl"><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></PageFrame>;
@@ -164,7 +183,8 @@ export default function EmailPage() {
               <span className="sr-only">Search {audience}</span>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
               <input
-                className="input-base input-search"
+                id="email-search"
+                className="input-base input-search scroll-mt-16"
                 type="search"
                 value={search.raw}
                 aria-invalid={search.error ? true : undefined}
@@ -176,9 +196,22 @@ export default function EmailPage() {
             <p id="email-search-error" role="status" className="mt-1.5 text-xs font-medium text-rust-600 empty:mt-0">{search.error}</p>
           </div>
 
-          <div className="flex items-center justify-between border-b border-linen-300 bg-linen-100 px-4 py-2.5 text-xs text-ink-500">
-            <span role="status">{!search.valid ? "Search paused" : directory ? `${directory.total}${directory.truncated ? "+" : ""} matching` : recipientsQuery.isError && !searchPending ? "Directory unavailable" : "Loading directory…"} · {selected.length} selected</span>
-            <button type="button" onClick={selectVisible} disabled={!recipients.length || selected.length >= MAX_RECIPIENTS} className="font-semibold text-semantic-primary hover:underline disabled:opacity-50">Select visible</button>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-linen-300 bg-linen-100 px-4 py-2 text-xs text-ink-500">
+            <div role="status" className="leading-5 tabular-nums">
+              <span className="block">{directoryStatus}</span>
+              <strong className="font-semibold text-ink-700">{selected.length} of {MAX_RECIPIENTS} selected</strong>
+            </div>
+            <button
+              type="button"
+              onClick={addMatches}
+              disabled={!recipients.length}
+              aria-disabled={!selection.additions.length}
+              aria-describedby={selection.hint ? "recipient-limit" : undefined}
+              className="min-h-10 rounded-lg border border-linen-400 bg-white px-2.5 font-semibold text-semantic-primary hover:bg-clay-50 aria-disabled:cursor-default aria-disabled:bg-linen-100 aria-disabled:text-ink-500"
+            >
+              {selection.label}
+            </button>
+            {selection.hint && <p id="recipient-limit" className="mt-1 w-full leading-5 text-ink-600">{selection.hint}</p>}
           </div>
 
           {search.valid && <div className="max-h-[30rem] overflow-y-auto">
@@ -192,14 +225,15 @@ export default function EmailPage() {
             ) : (
               <div className="divide-y divide-linen-300">
                 {recipients.map((recipient) => {
-                  const checked = selectedIds.has(recipient.id);
+                  const checked = selection.selectedIds.has(recipient.id);
+                  const disabled = !checked && selection.full;
                   return (
-                    <label key={recipient.id} className={cn("flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-linen-100", checked && "bg-clay-50")}>
-                      <input type="checkbox" className="mt-1 h-4 w-4 rounded border-linen-500 text-semantic-primary" checked={checked} disabled={!checked && selected.length >= MAX_RECIPIENTS} onChange={() => toggleRecipient(recipient)} />
+                    <label key={recipient.id} className={cn("flex items-start gap-3 px-4 py-3 transition-colors", disabled ? "cursor-default" : "cursor-pointer hover:bg-linen-100", checked && "bg-clay-50")}>
+                      <input type="checkbox" className="mt-1 h-4 w-4 rounded border-linen-500 text-semantic-primary" checked={checked} disabled={disabled} onChange={() => toggleRecipient(recipient)} />
                       <span className="min-w-0 flex-1">
                         <span className="block whitespace-normal break-words text-sm font-semibold text-ink-700 [overflow-wrap:anywhere]">{recipient.name}</span>
                         <span className="mt-0.5 block whitespace-normal break-words text-xs text-ink-500 [overflow-wrap:anywhere]">{recipient.email}</span>
-                        <span className="mt-1 block text-[11px] capitalize text-ink-400">{recipient.title || "No title"} · {recipient.source}</span>
+                        <span className="mt-1 block text-xs capitalize text-ink-500 [overflow-wrap:anywhere]">{recipient.title || "No title"} · {recipient.source}</span>
                       </span>
                     </label>
                   );
@@ -234,24 +268,16 @@ export default function EmailPage() {
             <div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-medium text-ink-700">To</span>
-                {selected.length > 0 && <button type="button" className="text-xs font-semibold text-ink-400 hover:text-ink-600" onClick={() => { delivery.clearNotice(); setSelected([]); }}>Clear all</button>}
+                {selected.length > 0 && <button type="button" className="min-h-8 text-xs font-semibold text-ink-500 hover:text-ink-700" onClick={() => { focusRecipient(); delivery.clearNotice(); setSelected([]); }}>Clear all</button>}
               </div>
               <div className="mt-2 min-h-14 rounded-lg border border-linen-400 bg-linen-100 p-2">
                 {selected.length === 0 ? <span className="px-1 text-xs text-ink-400">Choose recipients from the directory.</span> : (
                   <div className="flex flex-wrap gap-1.5">
-                    {selected.slice(0, 6).map((recipient) => (
-                      <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient)} className="inline-flex max-w-full items-center gap-1 rounded-full border border-clay-400/30 bg-clay-50 px-2 py-1 text-xs font-medium text-clay-700" aria-label={`Remove ${recipient.name} (${recipient.email})`}>
-                        <span className="min-w-0 whitespace-normal break-words [overflow-wrap:anywhere]">{recipient.name}</span><X className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      </button>
-                    ))}
+                    {selected.slice(0, 6).map(renderRecipient)}
                     {selected.length > 6 && <details className="w-full rounded-lg border border-linen-300 bg-white px-2 py-1.5">
                       <summary className="cursor-pointer text-xs font-semibold text-ink-500">{selected.length - 6} more recipient{selected.length - 6 === 1 ? "" : "s"}</summary>
                       <div className="mt-2 flex flex-wrap gap-1.5">
-                        {selected.slice(6).map((recipient) => (
-                          <button key={recipient.id} type="button" onClick={() => toggleRecipient(recipient)} className="inline-flex max-w-full items-center gap-1 rounded-full border border-clay-400/30 bg-clay-50 px-2 py-1 text-xs font-medium text-clay-700" aria-label={`Remove ${recipient.name} (${recipient.email})`}>
-                            <span className="min-w-0 whitespace-normal break-words [overflow-wrap:anywhere]">{recipient.name}</span><X className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          </button>
-                        ))}
+                        {selected.slice(6).map(renderRecipient)}
                       </div>
                     </details>}
                   </div>
