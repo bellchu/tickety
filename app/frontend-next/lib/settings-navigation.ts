@@ -9,7 +9,7 @@ export const SETTINGS_TABS = [
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
 
-const SECTION_TABS: Record<string, SettingsTabId> = {
+const SECTION_TABS = {
   "settings-automation": "ai",
   "settings-ai-maintenance": "ai",
   "settings-categories": "workspace",
@@ -18,12 +18,12 @@ const SECTION_TABS: Record<string, SettingsTabId> = {
   "settings-sla": "integrations",
   "settings-directory": "integrations",
   "settings-system": "ai",
-};
+} satisfies Record<string, SettingsTabId>;
 
 export function settingsTabFromHash(hash: string) {
   const section = hash.replace(/^#/, "");
   const tab = SETTINGS_TABS.find((item) => item.hash === section)?.id
-    ?? (Object.hasOwn(SECTION_TABS, section) ? SECTION_TABS[section] : null);
+    ?? (Object.hasOwn(SECTION_TABS, section) ? SECTION_TABS[section as keyof typeof SECTION_TABS] : null);
   return {
     tab: tab ?? "overview",
     target: section === "settings-system" ? "settings-ai" : tab ? section : null,
@@ -39,4 +39,19 @@ export function settingsKeyboardTab(index: number, key: string) {
     case "ArrowLeft": return SETTINGS_TABS[(index + count - 1) % count];
     default: return null;
   }
+}
+
+export function settingsReview<Key extends string>(
+  section: (typeof SETTINGS_TABS)[number]["hash"] | keyof typeof SECTION_TABS,
+  fields: readonly { key: Key; label: string }[],
+  errors: Partial<Record<Key, string>>,
+) {
+  const field = fields.find(({ key }) => errors[key]);
+  if (!field) return;
+  return {
+    hash: `#${section}`,
+    tab: settingsTabFromHash(section).tab,
+    target: `settings-${field.key}`,
+    message: `Review ${field.label}${section === "settings-sla" ? " SLA" : ""}`,
+  };
 }

@@ -7,7 +7,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, APIError } from "@/lib/api";
 import { directoryCount } from "@/lib/agent-search";
 import { editSettings, FRESHSERVICE_DEFAULT_SCOPES, pendingSettings, withProviderDefaults, remainingSettings, settingsPayload, settingsSaveKey, type SettingsDraft } from "@/lib/settings-draft";
-import { SETTINGS_TABS, settingsKeyboardTab, settingsTabFromHash, type SettingsTabId } from "@/lib/settings-navigation";
+import { SETTINGS_TABS, settingsKeyboardTab, settingsReview, settingsTabFromHash, type SettingsTabId } from "@/lib/settings-navigation";
 import { canAccessAdministration, canAccessProtectedIntelligence, isDemoAdministrationContext } from "@/lib/auth";
 import {
   Settings as SettingsType,
@@ -23,6 +23,8 @@ import {
 import { MODEL_PROVIDERS, modelProviderId, switchModelProvider, validModelId, type ModelChoices } from "@/lib/model-options";
 import { SlaTargets } from "@/components/settings/SlaTargets";
 import { slaDefaults, slaErrors, slaTargets } from "@/lib/sla-targets";
+import { EmailLimits } from "@/components/settings/EmailLimits";
+import { emailDefaults, emailErrors, emailLimits } from "@/lib/email-settings";
 import { OrganizationFields } from "@/components/settings/OrganizationFields";
 import { organizationErrors, organizationFields } from "@/lib/organization-settings";
 import { useOptionCreation } from "@/components/settings/TicketOptionCreator";
@@ -121,6 +123,7 @@ export default function SettingsPage() {
   const baselineForm = useMemo<Partial<SettingsType>>(() => ({
     ...data,
     ...slaDefaults(data),
+    ...emailDefaults(data),
     ITSM_PROVIDER: data?.ITSM_PROVIDER || "freshservice",
   }), [data]);
   const [draft, setDraft] = useState<SettingsDraft>({});
@@ -272,13 +275,15 @@ export default function SettingsPage() {
   const invalidModel = draft.DEFAULT_MODEL !== undefined && !validModelId(draft.DEFAULT_MODEL);
   const brandingErrors = organizationErrors(baselineForm, draft);
   const targetErrors = slaErrors(baselineForm, draft);
-  const invalidTarget = slaTargets.find(({ key }) => targetErrors[key]);
-  const invalidField = invalidTarget ?? organizationFields.find(({ key }) => brandingErrors[key]);
+  const deliveryErrors = emailErrors(baselineForm, draft);
+  const invalidField = settingsReview("settings-sla", slaTargets, targetErrors)
+    ?? settingsReview("settings-workspace", organizationFields, brandingErrors)
+    ?? settingsReview("settings-email", emailLimits, deliveryErrors);
   const canSave = !invalidField && !invalidModel && Object.keys(payload).length > 0;
   const reviewField = () => {
     if (!invalidField) return;
-    window.history.replaceState(window.history.state, "", invalidTarget ? "#settings-sla" : "#settings-workspace");
-    setDestination({ tab: invalidTarget ? "integrations" : "workspace", target: `settings-${invalidField.key}` });
+    window.history.replaceState(window.history.state, "", invalidField.hash);
+    setDestination({ tab: invalidField.tab, target: invalidField.target });
   };
 
   const handleProviderChange = (id: (typeof MODEL_PROVIDERS)[number]) => {
@@ -806,7 +811,6 @@ export default function SettingsPage() {
 
         {activeTab === "email" && (
         <SettingsTabPanel tab="email">
-        {/* ═══ SendGrid Email ═══ */}
         <SettingsSection id="settings-email" title="SendGrid email" subtitle="Configure verified sender identity, reply routing, and per-user delivery limits">
           <div className="flex flex-col gap-3 rounded-xl border border-linen-400 bg-linen-100 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
@@ -830,13 +834,9 @@ export default function SettingsPage() {
             <Field label="Reply-to email">
               <input type="email" value={form.SENDGRID_REPLY_TO_EMAIL || ""} onChange={(event) => handleChange("SENDGRID_REPLY_TO_EMAIL", event.target.value)} placeholder="helpdesk@example.com (optional)" className="input-base" />
             </Field>
-            <Field label="Sends per user / minute">
-              <input type="number" min={1} max={60} value={form.EMAIL_SENDS_PER_MINUTE || "5"} onChange={(event) => handleChange("EMAIL_SENDS_PER_MINUTE", event.target.value)} className="input-base" />
-            </Field>
-            <Field label="Recipients per user / day">
-              <input type="number" min={1} max={10000} value={form.EMAIL_RECIPIENTS_PER_DAY || "500"} onChange={(event) => handleChange("EMAIL_RECIPIENTS_PER_DAY", event.target.value)} className="input-base" />
-            </Field>
           </div>
+
+          <EmailLimits values={form} baseline={baselineForm} errors={deliveryErrors} onChange={handleChange} />
 
           <div className="flex flex-col gap-3 rounded-xl border border-linen-400 bg-linen-50 p-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs leading-5 text-ink-500">Once the API key and verified sender are saved, signed-in team members can address separate private deliveries to agents or synced requesters.</p>
@@ -998,9 +998,7 @@ export default function SettingsPage() {
           dirty={isDirty}
           canSave={canSave}
           onReview={invalidField ? reviewField : undefined}
-          blockedReason={invalidField
-            ? `Review ${invalidField.label}${invalidTarget ? " SLA" : ""}`
-            : invalidModel ? "Enter a valid model ID in AI settings." : undefined}
+          blockedReason={invalidField?.message ?? (invalidModel ? "Enter a valid model ID in AI settings." : undefined)}
           pending={mutation.isPending}
           saved={mutation.isSuccess}
           error={mutation.isError ? configErrorMessage(mutation.error, "Could not save changes.") : undefined}
@@ -1185,7 +1183,7 @@ function SettingsTabPanel({ tab, children }: { tab: SettingsTabId; children: Rea
       id={`settings-panel-${tab}`}
       role="tabpanel"
       aria-labelledby={`settings-tab-${tab}`}
-      className="scroll-mt-(--settings-offset) space-y-8 [&_:is(button,input,select,textarea,summary,a)]:scroll-mt-(--settings-offset) [&_input[type=radio]]:scroll-mt-[calc(var(--settings-offset)+1.25rem)] [&_:is(button,input,select,textarea,summary,a)]:scroll-mb-32 sm:[&_:is(button,input,select,textarea,summary,a)]:scroll-mb-24"
+      className="scroll-mt-(--settings-offset) space-y-8 [&_:is(button,input,select,textarea,summary,a)]:scroll-mt-(--settings-offset) [&_input[type=radio]]:scroll-mt-[calc(var(--settings-offset)+1.25rem)] [&_:is(button,input,select,textarea,summary,a)]:scroll-mb-32 sm:[&_:is(button,input,select,textarea,summary,a)]:scroll-mb-24 [@media(height<24rem)]:[&_input:focus]:scroll-mb-10"
     >
       {children}
     </div>

@@ -37,7 +37,7 @@ export function SettingsSaveBar({ dirty, canSave, blockedReason, onReview, pendi
     <section
       aria-label="Configuration changes"
       className={cn(
-        "sticky bottom-4 z-30 flex min-w-0 gap-2 rounded-xl border border-linen-400 bg-linen-50 p-3 shadow-[var(--shadow-raised)] sm:gap-4 sm:px-4",
+        "bottom-4 z-30 [@media(min-height:24rem)]:sticky flex min-w-0 gap-2 rounded-xl border border-linen-400 bg-linen-50 p-3 shadow-[var(--shadow-raised)] sm:gap-4 sm:px-4",
         complete ? "items-center justify-between" : "flex-col min-[32rem]:flex-row min-[32rem]:items-center min-[32rem]:justify-between"
       )}
     >
