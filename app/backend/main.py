@@ -6205,15 +6205,18 @@ async def set_agent_identity_link(
 async def delete_agent_identity_link(
     user_id: str,
     link_id: int,
+    expected_external_user_id: Optional[str] = None,
     db: Session = Depends(get_db),
     actor: UserRecord = Depends(require_authenticated_role("admin")),
 ):
     link = db.query(UserExternalIdentityLinkRecord).filter(
         UserExternalIdentityLinkRecord.id == link_id,
         UserExternalIdentityLinkRecord.user_id == user_id,
-    ).first()
+    ).with_for_update().first()
     if not link:
         raise HTTPException(status_code=404, detail="External identity link not found")
+    if expected_external_user_id is not None and link.external_user_id != expected_external_user_id:
+        raise HTTPException(status_code=409, detail="The work identity changed. Review the current mapping.")
     now = datetime.utcnow()
     try:
         directory_service.unlink_external_user_identity(

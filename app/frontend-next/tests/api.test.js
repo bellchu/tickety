@@ -496,3 +496,18 @@ test("public survey capabilities stay in POST bodies and never enter request URL
     global.fetch = originalFetch;
   }
 });
+
+test("unlink sends the exact account, link and confirmed external identity", async (t) => {
+  const { api } = loadApi();
+  const request = t.mock.method(global, "fetch", async () => new Response("{}"));
+  for (const user_id of ["local", "agent / 2"]) {
+    for (const external_user_id of ["alice", "bob&test=1", "東京 #+%"]) {
+      await api.deleteAgentIdentityLink({ user_id, id: 31, external_user_id });
+      const [path, options] = request.mock.calls.at(-1).arguments;
+      const url = new URL(path, "http://localhost");
+      assert.equal(options.method, "DELETE");
+      assert.equal(url.pathname, `/api/admin/agent-identity-links/${encodeURIComponent(user_id)}/31`);
+      assert.deepEqual([...url.searchParams], [["expected_external_user_id", external_user_id]]);
+    }
+  }
+});

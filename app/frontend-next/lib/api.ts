@@ -343,9 +343,9 @@ export const api = {
       `/admin/agent-identity-links/${encodeURIComponent(userId)}`,
       { method: "PUT", body: JSON.stringify({ external_user_id: externalUserId }) },
     ),
-  deleteAgentIdentityLink: (userId: string, linkId: number) =>
+  deleteAgentIdentityLink: (link: Pick<import("./types").UserExternalIdentityLink, "id" | "user_id" | "external_user_id">) =>
     fetchAPI<{ status: string; user_id: string; link_id: number }>(
-      `/admin/agent-identity-links/${encodeURIComponent(userId)}/${linkId}`,
+      `/admin/agent-identity-links/${encodeURIComponent(link.user_id)}/${link.id}?expected_external_user_id=${encodeURIComponent(link.external_user_id)}`,
       { method: "DELETE" },
     ),
   getEmailStatus: () =>

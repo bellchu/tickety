@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link2, Plus, RefreshCw, Search, ShieldCheck, Trash2, Unlink, UserCog, Users } from "lucide-react";
 import { Alert, Badge, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, IconButton, ListText, Skeleton } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, APIError } from "@/lib/api";
 import { canAccessAdministration, isDemoContext } from "@/lib/auth";
 import { providerSelection } from "@/lib/agent-identity";
 import type { UserCreateInput, UserExternalIdentityLink, UserOut, UserUpdateInput } from "@/lib/types";
@@ -129,13 +129,6 @@ export default function AgentsPage() {
       void queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] });
       setLinking(null);
       setNotice("Provider work identity linked. Personal and team inboxes will use provider-authoritative assignment.");
-    },
-  });
-  const deleteIdentityMutation = useMutation({
-    mutationFn: ({ userId, linkId }: { userId: string; linkId: number }) => api.deleteAgentIdentityLink(userId, linkId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] });
-      setNotice("Provider work identity unlinked.");
     },
   });
 
@@ -311,12 +304,10 @@ export default function AgentsPage() {
             if (open) return;
             setLinking(null);
             setIdentityMutation.reset();
-            deleteIdentityMutation.reset();
           }}
           onSubmit={(externalUserId) => setIdentityMutation.mutate({ userId: linking.id, externalUserId })}
-          onUnlink={(linkId) => deleteIdentityMutation.mutate({ userId: linking.id, linkId })}
-          pending={setIdentityMutation.isPending || deleteIdentityMutation.isPending}
-          error={setIdentityMutation.error || deleteIdentityMutation.error}
+          pending={setIdentityMutation.isPending}
+          error={setIdentityMutation.error}
         />
       )}
       <ConfirmDialog open={Boolean(deactivating)} onOpenChange={(open) => { if (!open) { setDeactivating(null); deactivateMutation.reset(); } }} title="Deactivate agent access?" description={<><span>{deactivating?.name ?? "This agent"} will no longer appear in the active roster or receive new assignments. Historical work remains available, and an administrator can reactivate the account later.</span>{deactivateMutation.isError && <span role="alert" className="mt-3 block font-semibold text-semantic-danger">{deactivateMutation.error instanceof Error ? deactivateMutation.error.message : "Deactivation failed. Please try again."}</span>}</>} confirmLabel="Deactivate agent" destructive pending={deactivateMutation.isPending} onConfirm={() => { if (deactivating) deactivateMutation.mutate(deactivating.id); }} />
@@ -341,18 +332,20 @@ function AgentCard({ user, links, identityState, onLink, onEdit, onDeactivate }:
 }
 
 function WorkIdentityDialog({
-  user, existingLinks, allLinks, onOpenChange, onSubmit, onUnlink, pending, error,
+  user, existingLinks, allLinks, onOpenChange, onSubmit, pending, error,
 }: {
   user: UserOut;
   existingLinks: UserExternalIdentityLink[];
   allLinks: UserExternalIdentityLink[];
   onOpenChange: (open: boolean) => void;
   onSubmit: (externalUserId: string) => void;
-  onUnlink: (linkId: number) => void;
   pending: boolean;
   error: unknown;
 }) {
   const [selectedId, setSelectedId] = useState("");
+  const [unlinking, setUnlinking] = useState<UserExternalIdentityLink | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const returnFocusRef = useRef<HTMLElement>(null);
   const [directorySearchInput, setDirectorySearchInput] = useState("");
   const [directorySearch, setDirectorySearch] = useState("");
   useEffect(() => {
@@ -367,6 +360,25 @@ function WorkIdentityDialog({
     enabled: !tooLong && !searchPending,
   });
   const queryClient = useQueryClient();
+  const unlink = useMutation({
+    mutationFn: (link: UserExternalIdentityLink) => api.deleteAgentIdentityLink(link),
+    onSuccess: async (_, removed) => {
+      const filter = { queryKey: ["agent-identity-links"] };
+      queryClient.setQueriesData<UserExternalIdentityLink[]>(filter, links =>
+        links?.filter(link => link.id !== removed.id || link.external_user_id !== removed.external_user_id)
+      );
+      await queryClient.invalidateQueries(filter);
+      returnFocusRef.current = searchRef.current;
+      setUnlinking(null);
+    },
+    onError: async (failure) => {
+      if (failure instanceof APIError && [404, 409].includes(failure.status)) {
+        await queryClient.invalidateQueries({ queryKey: ["agent-identity-links"] });
+        returnFocusRef.current = searchRef.current;
+        setUnlinking(null);
+      }
+    },
+  });
   const syncMutation = useMutation({
     mutationFn: api.syncExternalUsers,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["external-users"] }),
@@ -377,7 +389,7 @@ function WorkIdentityDialog({
     ready ? externalQuery.data.users : [], allLinks, user.id, selectedId,
   );
   const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
-  return (
+  const picker = (
     <Dialog
       open
       onOpenChange={onOpenChange}
@@ -401,14 +413,33 @@ function WorkIdentityDialog({
     >
       <div className="space-y-4">
         {errorMessage && <Alert variant="danger" title="Identity was not changed">{errorMessage}</Alert>}
+        {unlink.isSuccess && <Alert variant="success">Unlinked {unlink.variables.external_name} from {user.name}.</Alert>}
+        {!unlinking && unlink.isError && <Alert variant="danger" title="Could not unlink identity">{unlink.error.message}</Alert>}
         {existingLinks.length > 0 && (
           <section>
             <p className="text-xs font-semibold text-ink-600">Current mappings</p>
             <div className="mt-2 space-y-2">
               {existingLinks.map(link => (
-                <div key={link.id} className="flex items-center justify-between gap-3 rounded-lg border border-linen-300 bg-linen-100 px-3 py-2">
-                  <div className="min-w-0"><WorkIdentity links={[link]} /></div>
-                  <IconButton size="sm" variant="ghost" disabled={pending} aria-label={`Unlink ${link.external_name}`} icon={<Unlink className="h-4 w-4" />} onClick={() => onUnlink(link.id)} />
+                <div key={link.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-linen-300 bg-linen-100 px-3 py-2">
+                  <div className="min-w-0 flex-[1_1_9rem] text-xs text-ink-500 [overflow-wrap:anywhere]">
+                    <p className="font-semibold text-ink-700">{link.external_name}</p>
+                    <p>{link.provider} #{link.external_id}</p>
+                    {link.external_email && <p>{link.external_email}</p>}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={pending || syncMutation.isPending}
+                    aria-label={`Unlink ${link.external_name} (${link.provider} #${link.external_id}) from ${user.name}`}
+                    leadingIcon={<Unlink className="h-4 w-4" />}
+                    onClick={(event) => {
+                      unlink.reset();
+                      returnFocusRef.current = event.currentTarget;
+                      setUnlinking(link);
+                    }}
+                  >
+                    Unlink
+                  </Button>
                 </div>
               ))}
             </div>
@@ -418,6 +449,7 @@ function WorkIdentityDialog({
           <span className="relative block">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
             <input
+              ref={searchRef}
               type="search"
               className="input-base input-search min-h-10"
               value={directorySearchInput}
@@ -481,6 +513,35 @@ function WorkIdentityDialog({
         {syncMutation.isError && <p role="alert" className="text-xs text-semantic-danger">{syncMutation.error instanceof Error ? syncMutation.error.message : "Directory refresh failed."}</p>}
       </div>
     </Dialog>
+  );
+  return (
+    <>
+      {picker}
+      {unlinking && (
+        <ConfirmDialog
+          open
+          title="Unlink work identity?"
+          description={(
+            <>
+              <span className="block font-semibold text-ink-700">{unlinking.external_name} · {unlinking.provider} #{unlinking.external_id}</span>
+              {unlinking.external_email && <span className="block">{unlinking.external_email}</span>}
+              <span className="mt-3 block">{user.name} ({user.email || user.id}) will no longer see personal or team tickets through this identity. Their account and the tickets will stay intact.</span>
+            </>
+          )}
+          destructive
+          confirmLabel="Unlink identity"
+          pendingLabel="Unlinking…"
+          failureMessage={unlink.error?.message}
+          returnFocusRef={returnFocusRef}
+          onOpenChange={(open) => {
+            if (open) return;
+            unlink.reset();
+            setUnlinking(null);
+          }}
+          onConfirm={async () => { await unlink.mutateAsync(unlinking); }}
+        />
+      )}
+    </>
   );
 }
 

@@ -608,7 +608,7 @@ class AgentWorkspaceTests(unittest.TestCase):
         self.assertNotIn("external_conversations.body", ranked_queries[0])
         self.assertLessEqual(len(selects), 8, selects)
 
-    def test_admin_can_create_and_audit_an_explicit_identity_link(self):
+    def _as_admin(self):
         self.current_user = UserRecord(
             id="admin-local",
             name="Admin User",
@@ -616,6 +616,9 @@ class AgentWorkspaceTests(unittest.TestCase):
             role="admin",
             is_active=True,
         )
+
+    def test_admin_can_create_and_audit_an_explicit_identity_link(self):
+        self._as_admin()
         response = self.client.put("/admin/agent-identity-links/agent-local", json={
             "external_user_id": "external-alice",
         })
@@ -624,6 +627,34 @@ class AgentWorkspaceTests(unittest.TestCase):
         links = self.client.get("/admin/agent-identity-links").json()
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0]["user_id"], "agent-local")
+
+    def test_unlink_requires_the_confirmed_identity_even_when_the_link_id_is_reused(self):
+        self._as_admin()
+        path = "/admin/agent-identity-links/agent-local"
+        original = self.client.put(path, json={"external_user_id": "external-alice"})
+        self.assertEqual(original.status_code, 200, original.text)
+        replacement = self.client.put(path, json={"external_user_id": "external-bob"})
+        self.assertEqual(replacement.status_code, 200, replacement.text)
+        link_id = original.json()["id"]
+        self.assertEqual(replacement.json()["id"], link_id)
+        delete_path = f"{path}/{link_id}"
+        for expected in ("external-alice", "unknown"):
+            with self.subTest(expected=expected):
+                response = self.client.delete(delete_path, params={"expected_external_user_id": expected})
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(self.client.get("/admin/agent-identity-links").json(), [replacement.json()])
+        response = self.client.delete(delete_path, params={"expected_external_user_id": "external-bob"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.get("/admin/agent-identity-links").json(), [])
+        self.assertEqual(self.client.delete(delete_path).status_code, 404)
+
+    def test_legacy_unlink_is_still_scoped_to_the_account(self):
+        self._as_admin()
+        path = "/admin/agent-identity-links"
+        link = self.client.put(f"{path}/agent-local", json={"external_user_id": "external-alice"})
+        link_id = link.json()["id"]
+        self.assertEqual(self.client.delete(f"{path}/admin-local/{link_id}").status_code, 404)
+        self.assertEqual(self.client.delete(f"{path}/agent-local/{link_id}").status_code, 200)
 
 
 if __name__ == "__main__":
