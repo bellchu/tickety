@@ -26,7 +26,7 @@ import {
   ListText,
   Skeleton,
 } from "@/components/ui";
-import { ProblemActions, ProblemTitle } from "@/components/problems/ProblemActions";
+import { RegisterActions, RegisterTitle } from "@/components/ui/RegisterActions";
 import { ProblemConfirmation } from "@/components/problems/ProblemConfirmation";
 import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLayout";
 
@@ -249,7 +249,7 @@ function ticketCount(count: number) {
 function ProblemRow({ problem, canManage, onView, onEdit, onDelete }: ItemActions) {
   return (
     <tr className="transition-colors hover:bg-linen-100/80">
-      <td className="py-4 pl-4 pr-2"><ProblemTitle problem={problem} onView={onView} /></td>
+      <td className="py-4 pl-4 pr-2"><RegisterTitle record={problem} onView={onView} /></td>
       <td className="px-2 py-4">
         <StatusPill value={problem.status} />
         {problem.priority && <div className="mt-2"><PriorityPill value={problem.priority} /></div>}
@@ -263,7 +263,7 @@ function ProblemRow({ problem, canManage, onView, onEdit, onDelete }: ItemAction
       </td>
       {canManage && (
         <td className="py-4 pl-2 pr-4">
-          <ProblemActions problem={problem} onEdit={onEdit} onDelete={onDelete} />
+          <RegisterActions record={problem} onEdit={onEdit} onDelete={onDelete} />
         </td>
       )}
     </tr>
@@ -274,7 +274,7 @@ function ProblemCard({ problem, canManage, onView, onEdit, onDelete }: ItemActio
   return (
     <DataListCard>
       <div className="flex min-w-0 items-start justify-between gap-3">
-        <ProblemTitle problem={problem} onView={onView} />
+        <RegisterTitle record={problem} onView={onView} />
         {problem.priority && <div className="shrink-0"><PriorityPill value={problem.priority} /></div>}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -289,7 +289,7 @@ function ProblemCard({ problem, canManage, onView, onEdit, onDelete }: ItemActio
       </dl>
       {canManage && (
         <div className="mt-4 border-t border-linen-300 pt-3">
-          <ProblemActions problem={problem} onEdit={onEdit} onDelete={onDelete} />
+          <RegisterActions record={problem} onEdit={onEdit} onDelete={onDelete} />
         </div>
       )}
     </DataListCard>

@@ -4,15 +4,12 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
-  Eye,
   GitBranch,
-  Pencil,
   Plus,
   Search,
   ShieldCheck,
   ThumbsDown,
   ThumbsUp,
-  Trash2,
   UserPlus,
 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -20,6 +17,7 @@ import type { AuthContext, ChangeApproval, ChangeRecord, UserOut } from "@/lib/t
 import { cn, formatTimeAgo, priorityColor } from "@/lib/utils";
 import { formatLocalDateTime } from "@/lib/date-time";
 import { Alert, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, IconButton, ListText, Skeleton } from "@/components/ui";
+import { RegisterActions, RegisterTitle } from "@/components/ui/RegisterActions";
 import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLayout";
 
 const STATUSES = ["", "Draft", "Submitted", "CAB Review", "Approved", "In Progress", "Completed", "Rejected", "Cancelled"];
@@ -99,14 +97,28 @@ export default function ChangesPage() {
   const updateMutation = useMutation({ mutationFn: ({ id, payload }: { id: string; payload: Partial<ChangeRecord> }) => api.updateChange(id, payload), onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["changes"] }); setFormChange(undefined); } });
   const deleteMutation = useMutation({ mutationFn: (id: string) => api.deleteChange(id), onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["changes"] }); setDeleting(null); }, onError: () => setDeleting(null) });
 
-  const changes = useMemo(() => changesQuery.data?.pages.flatMap((page) => page.changes) ?? [], [changesQuery.data]);
+  const filtered = useMemo(() => changesQuery.data?.pages.flatMap((page) => page.changes) ?? [], [changesQuery.data]);
   const eligibleUsers = useMemo(() => (usersQuery.data?.users ?? []).filter(isEligibleOperationalUser), [usersQuery.data]);
-  const filtered = changes;
+  const hasFilters = Boolean(debouncedSearch || statusFilter);
   const summary = changesQuery.data?.pages[0]?.summary;
   const pendingReview = summary?.awaitingReview ?? 0;
   const inProgress = summary?.inProgress ?? 0;
   const highRisk = summary?.highRisk ?? 0;
   const resetFormErrors = () => { createMutation.reset(); updateMutation.reset(); };
+
+  const showActions = canManageChanges && filtered.some((change) => !TERMINAL_STATUSES.has(change.status));
+  const renderChanges = (Entry: typeof ChangeRow) => filtered.map((change) => (
+    <Entry
+      key={change.id}
+      change={change}
+      showActions={showActions}
+      canEdit={canManageChanges && !TERMINAL_STATUSES.has(change.status)}
+      canDelete={canManageChanges && change.status === "Draft"}
+      onView={() => setViewing(change)}
+      onEdit={() => { resetFormErrors(); setFormChange(change); }}
+      onDelete={() => { deleteMutation.reset(); setDeleting(change); }}
+    />
+  ));
 
   return <PageFrame width="wide" className="pb-10">
     <PageHeader eyebrow="Release governance" icon={<GitBranch className="h-4 w-4" />} title="Changes" description="Plan operational changes, document risk and rollback readiness, and capture accountable approvals." actions={canManageChanges ? <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => { resetFormErrors(); setFormChange(null); }}>New change</Button> : undefined} />
@@ -117,9 +129,81 @@ export default function ChangesPage() {
     {(pendingReview > 0 || inProgress > 0 || highRisk > 0) && <SummaryStrip label="Change overview" className="xl:grid-cols-3">{[{ label: "Awaiting review", value: pendingReview, note: "Submitted for approval" }, { label: "In progress", value: inProgress, note: "Execution underway" }, { label: "High risk", value: highRisk, note: "Active records needing attention" }].filter((metric) => metric.value > 0).map((metric) => <div key={metric.label} className="rounded-2xl border border-linen-400 bg-linen-50 p-4 shadow-[var(--shadow-card)]"><p className="text-xs font-medium text-ink-500">{metric.label}</p><p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-ink-800">{metric.value}</p><p className="mt-1 text-xs text-ink-400">{metric.note}</p></div>)}</SummaryStrip>}
 
     <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-[var(--shadow-card)]">
-      <div className="flex flex-col gap-3 border-b border-linen-400 p-4 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-sm font-semibold text-ink-800">Change register</h2><p className="mt-0.5 text-xs text-ink-500">{filtered.length} {filtered.length === 1 ? "record" : "records"} loaded{changesQuery.hasNextPage ? ", with more available" : ""}</p></div><div className="flex flex-col gap-2 sm:flex-row"><label className="relative"><span className="sr-only">Search changes</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" /><input type="search" maxLength={200} className="input-base min-h-10 pl-9 sm:w-64" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search title, type, owner…" /></label><label><span className="sr-only">Filter by status</span><select className="input-base min-h-10 sm:w-52" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>{STATUSES.map((status) => <option key={status || "all"} value={status}>{status || "All statuses"}</option>)}</select></label></div></div>
+      <div className="flex flex-col gap-3 border-b border-linen-400 p-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-ink-800">Change register</h2>
+          <p className="mt-0.5 text-xs text-ink-500" aria-live="polite">
+            {changesQuery.isLoading ? "Loading changes…" : `${filtered.length} ${filtered.length === 1 ? "record" : "records"} loaded${changesQuery.hasNextPage ? ", with more available" : ""}`}
+          </p>
+        </div>
+        <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_12rem] md:w-[29rem]">
+          <label className="relative min-w-0">
+            <span className="sr-only">Search changes</span>
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
+            <input type="search" maxLength={200} className="input-base input-search min-h-10" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, type, ID or owner" />
+          </label>
+          <label>
+            <span className="sr-only">Filter by status</span>
+            <select className="input-base min-h-10" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              {STATUSES.map((status) => <option key={status || "all"} value={status}>{status || "All statuses"}</option>)}
+            </select>
+          </label>
+        </div>
+      </div>
       {deleteMutation.error && <div className="p-4 pb-0"><Alert variant="danger" title="Change was not deleted">{errorMessage(deleteMutation.error)}</Alert></div>}
-      {changesQuery.isLoading ? <RegisterSkeleton /> : changesQuery.isError && !filtered.length ? <div className="p-4"><ErrorState title="Changes could not be loaded" description={errorMessage(changesQuery.error)} onRetry={() => changesQuery.refetch()} retrying={changesQuery.isFetching} /></div> : !filtered.length ? <div className="p-4"><EmptyState icon={<GitBranch className="h-5 w-5" />} title={debouncedSearch || statusFilter ? "No matching changes" : "No changes recorded"} description={debouncedSearch || statusFilter ? "Adjust the search or status filter to broaden this view." : canManageChanges ? "Create a governed change record before modifying a production service." : "No governed change records are available to review."} action={debouncedSearch || statusFilter ? <Button variant="secondary" onClick={() => { setSearch(""); setStatusFilter(""); }}>Clear filters</Button> : canManageChanges ? <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => setFormChange(null)}>Create first change</Button> : undefined} /></div> : <><DataTableViewport label="Change register" className="hidden md:block"><DataTable className="min-w-[760px]"><colgroup><col className="w-[34%]" /><col className="w-[22%]" /><col className="w-[16%]" /><col className="w-[18%]" /><col className="w-[10%]" /></colgroup><thead className="border-b border-linen-400 bg-linen-100 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500"><tr><th className="px-5 py-3">Change</th><th className="px-4 py-3">Classification</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Schedule</th><th className="px-5 py-3 text-right"><span className="sr-only">Actions</span></th></tr></thead><tbody className="divide-y divide-linen-300">{filtered.map((change) => <ChangeRow key={change.id} change={change} canEdit={canManageChanges && !TERMINAL_STATUSES.has(change.status)} canDelete={canManageChanges && change.status === "Draft"} onView={() => setViewing(change)} onEdit={() => { resetFormErrors(); setFormChange(change); }} onDelete={() => { deleteMutation.reset(); setDeleting(change); }} />)}</tbody></DataTable></DataTableViewport><div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">{filtered.map((change) => <ChangeCard key={change.id} change={change} canEdit={canManageChanges && !TERMINAL_STATUSES.has(change.status)} canDelete={canManageChanges && change.status === "Draft"} onView={() => setViewing(change)} onEdit={() => { resetFormErrors(); setFormChange(change); }} onDelete={() => { deleteMutation.reset(); setDeleting(change); }} />)}</div>{changesQuery.isFetchNextPageError && <div className="border-t border-linen-300 p-4"><Alert variant="danger" title="More changes could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void changesQuery.fetchNextPage()}>Retry</Button>}>The change records already shown remain available.</Alert></div>}{changesQuery.hasNextPage && !changesQuery.isFetchNextPageError && <div className="flex justify-center border-t border-linen-300 p-4"><Button variant="secondary" onClick={() => void changesQuery.fetchNextPage()} pending={changesQuery.isFetchingNextPage} pendingLabel="Loading…">Load more changes</Button></div>}</>}
+      {changesQuery.isLoading ? <RegisterSkeleton /> : changesQuery.isError && !filtered.length ? (
+        <div className="p-4"><ErrorState title="Changes could not be loaded" description={errorMessage(changesQuery.error)} onRetry={() => changesQuery.refetch()} retrying={changesQuery.isFetching} /></div>
+      ) : !filtered.length ? (
+        <div className="p-4">
+          <EmptyState
+            icon={<GitBranch className="h-5 w-5" />}
+            title={hasFilters ? "No matching changes" : "No changes recorded"}
+            description={hasFilters ? "Adjust the search or status filter to broaden this view." : canManageChanges ? "Create a governed change record before modifying a production service." : "No governed change records are available to review."}
+            action={hasFilters ? (
+              <Button variant="secondary" onClick={() => { setSearch(""); setDebouncedSearch(""); setStatusFilter(""); }}>Clear filters</Button>
+            ) : canManageChanges ? (
+              <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => { resetFormErrors(); setFormChange(null); }}>Create first change</Button>
+            ) : undefined}
+          />
+        </div>
+      ) : (
+        <>
+          <DataTableViewport label="Change register" className="hidden md:block">
+            <DataTable className="min-w-[700px]">
+              <colgroup>
+                <col />
+                <col className="w-[18%]" />
+                <col className="w-[18%]" />
+                <col className="w-[21%]" />
+                {showActions && <col className="w-36" />}
+              </colgroup>
+              <thead className="border-b border-linen-400 bg-linen-100 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+                <tr>
+                  <th scope="col" className="py-3 pl-4 pr-2">Change</th>
+                  <th scope="col" className="px-2 py-3">Type &amp; risk</th>
+                  <th scope="col" className="px-2 py-3">Status</th>
+                  <th scope="col" className="px-2 py-3">Schedule</th>
+                  {showActions && <th scope="col" className="py-3 pl-2 pr-4 text-right">Actions</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-linen-300">{renderChanges(ChangeRow)}</tbody>
+            </DataTable>
+          </DataTableViewport>
+          <div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">{renderChanges(ChangeCard)}</div>
+          {changesQuery.isFetchNextPageError && (
+            <div className="border-t border-linen-300 p-4">
+              <Alert variant="danger" title="More changes could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void changesQuery.fetchNextPage()}>Retry</Button>}>
+                The change records already shown remain available.
+              </Alert>
+            </div>
+          )}
+          {changesQuery.hasNextPage && !changesQuery.isFetchNextPageError && (
+            <div className="flex justify-center border-t border-linen-300 p-4">
+              <Button variant="secondary" onClick={() => void changesQuery.fetchNextPage()} pending={changesQuery.isFetchingNextPage} pendingLabel="Loading…">Load more changes</Button>
+            </div>
+          )}
+        </>
+      )}
     </section>
 
     {canManageChanges && <ChangeFormDialog key={formChange?.id ?? (formChange === null ? "new" : "closed")} open={formChange !== undefined} change={formChange ?? null} users={eligibleUsers} usersUnavailable={usersQuery.isError} onOpenChange={(open) => { if (!open && !createMutation.isPending && !updateMutation.isPending) setFormChange(undefined); }} onSubmit={(payload) => formChange ? updateMutation.mutate({ id: formChange.id, payload }) : createMutation.mutate(payload)} pending={createMutation.isPending || updateMutation.isPending} error={createMutation.error || updateMutation.error} />}
@@ -129,9 +213,79 @@ export default function ChangesPage() {
 }
 
 function RegisterSkeleton() { return <div className="space-y-3 p-5" role="status" aria-label="Loading changes"><Skeleton className="h-10 w-full" />{[1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-14 w-full" />)}</div>; }
-type ChangeActions = { change: ChangeRecord; canEdit: boolean; canDelete: boolean; onView: () => void; onEdit: () => void; onDelete: () => void };
-function ChangeRow({ change, canEdit, canDelete, onView, onEdit, onDelete }: ChangeActions) { return <tr className="transition-colors hover:bg-linen-100/80"><td className="px-5 py-4"><button onClick={onView} className="block w-full min-w-0 text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"><ListText text={change.title} lines={2} className="font-semibold leading-5 text-ink-800" /><span className="mt-1 block font-mono text-[11px] text-ink-400">{change.id.slice(0, 8).toUpperCase()}</span></button></td><td className="px-4 py-4"><Pill value={change.change_type} styles={TYPE_STYLES} /><div className="mt-2 flex flex-wrap gap-1.5"><Pill value={change.risk_level} styles={RISK_STYLES} />{change.priority ? <span className={cn("inline-flex max-w-full whitespace-normal rounded-xl border px-2.5 py-1 text-[11px] font-semibold leading-4 [overflow-wrap:anywhere]", priorityColor(change.priority))}>{change.priority}</span> : null}</div></td><td className="px-4 py-4"><Pill value={change.status} styles={STATUS_STYLES} />{change.assigned_name && <ListText text={change.assigned_name} lines={2} className="mt-2 text-xs text-ink-500" />}</td><td className="px-4 py-4 text-xs text-ink-600"><span className="block font-medium text-ink-600">{formatDate(change.scheduled_start)}</span>{change.scheduled_end && <span className="mt-1 block text-[11px] text-ink-400">Ends {formatDate(change.scheduled_end)}</span>}</td><td className="px-5 py-4"><div className="flex justify-end gap-1"><IconButton size="sm" aria-label={`View ${change.title}`} icon={<Eye className="h-4 w-4" />} onClick={onView} />{canEdit && <IconButton size="sm" aria-label={`Edit ${change.title}`} icon={<Pencil className="h-4 w-4" />} onClick={onEdit} />}{canDelete && <IconButton size="sm" aria-label={`Delete ${change.title}`} icon={<Trash2 className="h-4 w-4" />} onClick={onDelete} className="text-rust-600 hover:bg-rust-400/10" />}</div></td></tr>; }
-function ChangeCard({ change, canEdit, canDelete, onView, onEdit, onDelete }: ChangeActions) { return <DataListCard><div className="flex min-w-0 items-start justify-between gap-3"><button onClick={onView} className="min-w-0 flex-1 text-left"><ListText text={change.title} lines={2} className="font-semibold leading-5 text-ink-800" /><span className="mt-1 block font-mono text-[11px] text-ink-400">{change.id.slice(0, 8).toUpperCase()}</span></button><Pill value={change.risk_level} styles={RISK_STYLES} /></div><div className="mt-4 flex flex-wrap gap-2"><Pill value={change.status} styles={STATUS_STYLES} /><Pill value={change.change_type} styles={TYPE_STYLES} />{change.priority ? <span className={cn("inline-flex max-w-full whitespace-normal rounded-xl border px-2.5 py-1 text-[11px] font-semibold leading-4 [overflow-wrap:anywhere]", priorityColor(change.priority))}>{change.priority}</span> : null}</div><div className="mt-4 flex min-w-0 flex-col gap-3 border-t border-linen-300 pt-3 xs:flex-row xs:items-center xs:justify-between"><span className="min-w-0 text-xs text-ink-500">{formatDate(change.scheduled_start)}</span><div className="flex shrink-0 gap-1 self-end xs:self-auto"><IconButton size="sm" aria-label={`View ${change.title}`} icon={<Eye className="h-4 w-4" />} onClick={onView} />{canEdit && <IconButton size="sm" aria-label={`Edit ${change.title}`} icon={<Pencil className="h-4 w-4" />} onClick={onEdit} />}{canDelete && <IconButton size="sm" aria-label={`Delete ${change.title}`} icon={<Trash2 className="h-4 w-4" />} onClick={onDelete} className="text-rust-600" />}</div></div></DataListCard>; }
+type ChangeEntryProps = {
+  change: ChangeRecord;
+  showActions: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  onView: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+};
+
+function ChangePriority({ priority }: Pick<ChangeRecord, "priority">) {
+  return priority ? (
+    <span className={cn("inline-flex rounded-xl border px-2.5 py-1 text-[11px] font-semibold leading-4", priorityColor(priority))}>
+      {priority}
+    </span>
+  ) : null;
+}
+
+function ChangeRow({ change, showActions, canEdit, canDelete, onView, onEdit, onDelete }: ChangeEntryProps) {
+  return (
+    <tr className="transition-colors hover:bg-linen-100/80">
+      <td className="py-4 pl-4 pr-2"><RegisterTitle record={change} onView={onView} /></td>
+      <td className="px-2 py-4">
+        <Pill value={change.change_type} styles={TYPE_STYLES} />
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <Pill value={change.risk_level} styles={RISK_STYLES} />
+          <ChangePriority priority={change.priority} />
+        </div>
+      </td>
+      <td className="px-2 py-4">
+        <Pill value={change.status} styles={STATUS_STYLES} />
+        <ListText text={change.assigned_name || "Unassigned"} lines={2} className="mt-2 text-xs text-ink-600" />
+      </td>
+      <td className="px-2 py-4 text-xs text-ink-600">
+        <span className="block font-medium">{formatDate(change.scheduled_start)}</span>
+        {change.scheduled_end && <span className="mt-1 block text-ink-500">Ends {formatDate(change.scheduled_end)}</span>}
+      </td>
+      {showActions && (
+        <td className="py-4 pl-2 pr-4">
+          {canEdit && <RegisterActions record={change} onEdit={onEdit} onDelete={canDelete ? onDelete : undefined} />}
+        </td>
+      )}
+    </tr>
+  );
+}
+
+function ChangeCard({ change, canEdit, canDelete, onView, onEdit, onDelete }: ChangeEntryProps) {
+  return (
+    <DataListCard>
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <RegisterTitle record={change} onView={onView} />
+        <ChangePriority priority={change.priority} />
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Pill value={change.status} styles={STATUS_STYLES} />
+        <Pill value={change.change_type} styles={TYPE_STYLES} />
+        <Pill value={change.risk_level} styles={RISK_STYLES} />
+      </div>
+      <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs font-medium text-ink-700">
+        <dt className="font-normal text-ink-500">Owner</dt>
+        <dd><ListText text={change.assigned_name || "Unassigned"} /></dd>
+        <dt className="font-normal text-ink-500">Start</dt>
+        <dd>{formatDate(change.scheduled_start)}</dd>
+        {change.scheduled_end && <><dt className="font-normal text-ink-500">End</dt><dd>{formatDate(change.scheduled_end)}</dd></>}
+      </dl>
+      {canEdit && (
+        <div className="mt-4 border-t border-linen-300 pt-3">
+          <RegisterActions record={change} onEdit={onEdit} onDelete={canDelete ? onDelete : undefined} />
+        </div>
+      )}
+    </DataListCard>
+  );
+}
 
 function ChangeFormDialog({ open, change, users, usersUnavailable, onOpenChange, onSubmit, pending, error }: { open: boolean; change: ChangeRecord | null; users: UserOut[]; usersUnavailable: boolean; onOpenChange: (open: boolean) => void; onSubmit: (payload: Partial<ChangeRecord>) => void; pending: boolean; error: unknown }) {
   const [title, setTitle] = useState(change?.title ?? ""); const [description, setDescription] = useState(change?.description ?? ""); const [type, setType] = useState(change?.change_type ?? "Normal"); const [status, setStatus] = useState(change?.status ?? "Draft"); const [priority, setPriority] = useState(change?.priority ?? "P2"); const [risk, setRisk] = useState(change?.risk_level ?? "Low"); const [impact, setImpact] = useState(change?.impact ?? ""); const [rollback, setRollback] = useState(change?.rollback_plan ?? ""); const [testPlan, setTestPlan] = useState(change?.test_plan ?? ""); const [start, setStart] = useState(change?.scheduled_start?.slice(0, 16) ?? ""); const [end, setEnd] = useState(change?.scheduled_end?.slice(0, 16) ?? ""); const [assignedTo, setAssignedTo] = useState(change?.assigned_to ?? "");
