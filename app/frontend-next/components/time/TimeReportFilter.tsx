@@ -1,0 +1,67 @@
+"use client";
+
+import { useId, useRef } from "react";
+import { Alert, Button } from "@/components/ui";
+import type { Ticket } from "@/lib/types";
+
+interface TimeReportFilterProps {
+  value: string;
+  tickets: Ticket[];
+  hasMore: boolean;
+  loading: boolean;
+  failed: boolean;
+  retrying: boolean;
+  onChange: (ticketId: string) => void;
+  onRetry: () => void;
+}
+
+export function TimeReportFilter({
+  value, tickets, hasMore, loading, failed, retrying, onChange, onRetry,
+}: TimeReportFilterProps) {
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const statusId = useId();
+  const selected = tickets.find(ticket => ticket.id === value);
+  const clear = () => {
+    onChange("");
+    selectRef.current?.focus();
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col gap-2 rounded-xl border border-linen-400 bg-linen-50 p-3 shadow-sm sm:flex-row sm:items-center sm:gap-4 sm:px-4">
+        <label className="block min-w-0 sm:w-72 sm:shrink-0">
+          <span className="mb-1.5 block text-xs font-medium text-ink-600">Filter by ticket</span>
+          <select
+            ref={selectRef}
+            className="input-base w-full"
+            value={value}
+            onChange={event => onChange(event.target.value)}
+            aria-describedby={statusId}
+            disabled={loading && !value}
+          >
+            <option value="">All tickets</option>
+            {value && !selected && <option value={value}>Ticket {value}</option>}
+            {tickets.map(item => <option key={item.id} value={item.id}>{item.id} · {item.subject}</option>)}
+          </select>
+        </label>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+          <p id={statusId} role="status" className="min-w-0 flex-1 basis-40 text-xs leading-5 text-ink-500 [overflow-wrap:anywhere]">
+            {value ? <>
+              Totals and entries for <bdi className="font-semibold text-ink-700">{value}</bdi>
+              {selected ? <> · <bdi>{selected.subject}</bdi></>
+                : !failed && !loading && <span className="block">This ticket is outside the recent list.</span>}
+            </> : loading ? "Loading ticket choices…"
+              : hasMore ? "Totals and entries include all tickets. Choose from the 100 most recently updated tickets."
+              : "Totals and entries include all tickets."}
+          </p>
+          {value && <Button size="sm" variant="secondary" onClick={clear}>Clear ticket filter</Button>}
+        </div>
+      </div>
+      {failed && (
+        <Alert variant="warning" title="Recent tickets unavailable" action={<Button size="sm" variant="secondary" onClick={onRetry} pending={retrying} pendingLabel="Retrying…">Retry tickets</Button>}>
+          The current report filter is unchanged.
+        </Alert>
+      )}
+    </div>
+  );
+}

@@ -29,5 +29,5 @@ test("time page keeps each view bounded and exposes explicit pagination", () => 
   assert.match(page, /aria-label="Time entry pagination"/);
   assert.match(page, />Previous<\/Button>/);
   assert.match(page, />Next<\/Button>/);
-  assert.match(page, /setTicketFilter\(event\.target\.value\); setEntryOffset\(0\)/);
+  assert.match(page, /onChange=\{ticketId => \{ setTicketFilter\(ticketId\); setEntryOffset\(0\); \}\}/);
 });
