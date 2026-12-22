@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { ConfirmDialog, Dialog } from "@/components/ui/Dialog";
 import { Alert, EmptyState, ErrorState, Skeleton } from "@/components/ui/Feedback";
 import { DataListCard, DataTable, DataTableViewport, ListText } from "@/components/ui";
+import { ServicePanel, ServiceTabs, type ServiceView } from "@/components/services/ServiceTabs";
 import { CatalogActions, type CatalogHandlers, RequestActions, type RequestAction, requestActions } from "@/components/services/ServiceActions";
 import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLayout";
 
@@ -39,7 +40,7 @@ export default function ServicesPage() {
   const [deactivating, setDeactivating] = useState<ServiceItem | null>(null);
   const [requestAction, setRequestAction] = useState<RequestAction | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState<"catalog" | "requests">("catalog");
+  const [activeView, setActiveView] = useState<ServiceView>("catalog");
 
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const canManageCatalog = canManageOperationalRecords(authQuery.data);
@@ -135,31 +136,38 @@ export default function ServicesPage() {
   return <PageFrame width="wide">
     <PageHeader eyebrow="Request operations" icon={<Package className="h-4 w-4" />} title="Service catalog" description="Define dependable request paths, approval policy, fulfillment targets, and customer expectations." actions={canManageCatalog ? <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => { setNotice(null); setShowForm(true); }}>Add service</Button> : undefined} />
 
-    {notice && <Alert variant="success" title={activeView === "requests" ? "Request updated" : "Catalog updated"}>{notice}</Alert>}
+    {notice && <Alert variant="success">{notice}</Alert>}
     {authQuery.isError && <Alert variant="warning" title="Management access could not be verified">Catalog and request data remain visible, but write controls are hidden until the session check succeeds.</Alert>}
 
-    <SummaryStrip label="Service catalog summary" className="grid-cols-2 lg:grid-cols-3 xl:grid-cols-3">
+    <SummaryStrip label="Service catalog summary" className="grid-cols-2 sm:grid-cols-3 xl:grid-cols-3">
       <Metric label="Active services" value={activeServiceCount} featured />
       <Metric label="Categories" value={categoryCount} />
       <Metric label="Awaiting fulfillment" value={pendingFulfillment} attention={pendingFulfillment > 0} />
     </SummaryStrip>
 
-    <div className="inline-flex w-full rounded-xl border border-linen-400 bg-linen-50 p-1 sm:w-auto" role="tablist" aria-label="Service workspace view">
-      <button id="service-tab-catalog" type="button" role="tab" aria-selected={activeView === "catalog"} aria-controls="service-panel-catalog" onClick={() => { setNotice(null); setActiveView("catalog"); }} className={`min-h-11 flex-1 rounded-lg px-4 text-sm font-semibold transition-colors sm:min-h-10 sm:flex-none ${activeView === "catalog" ? "bg-[var(--color-primary-soft)] text-semantic-primary" : "text-ink-500 hover:bg-linen-200"}`}>Catalog <span className="ml-1 text-xs opacity-70">{activeServiceCount}</span></button>
-      <button id="service-tab-requests" type="button" role="tab" aria-selected={activeView === "requests"} aria-controls="service-panel-requests" onClick={() => { setNotice(null); setActiveView("requests"); }} className={`min-h-11 flex-1 rounded-lg px-4 text-sm font-semibold transition-colors sm:min-h-10 sm:flex-none ${activeView === "requests" ? "bg-[var(--color-primary-soft)] text-semantic-primary" : "text-ink-500 hover:bg-linen-200"}`}>Requests <span className="ml-1 text-xs opacity-70">{requestTotal}</span></button>
-    </div>
+    <ServiceTabs
+      activeView={activeView}
+      services={activeServiceCount}
+      requests={requestTotal}
+      onSelect={view => {
+        if (view !== activeView) {
+          setNotice(null);
+          setActiveView(view);
+        }
+      }}
+    />
 
-    {activeView === "catalog" && <section id="service-panel-catalog" role="tabpanel" aria-labelledby="service-tab-catalog catalog-heading" className="space-y-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end"><div className="min-w-0 flex-1"><h2 id="catalog-heading" className="text-lg font-semibold text-ink-700">Catalog offering</h2><p className="mt-1 text-xs text-ink-400" aria-live="polite">{servicesQuery.isLoading ? "Loading services…" : `${activeServices.length} matching service${activeServices.length === 1 ? "" : "s"} loaded${servicesQuery.hasNextPage ? "; more available" : ""}`}</p></div><label className="relative block lg:w-80"><span className="sr-only">Search services</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" /><input type="search" maxLength={200} className="input-base input-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search services…" /></label><label className="lg:w-52"><span className="sr-only">Filter by category</span><select className="input-base" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categories.map((value) => <option key={value}>{value}</option>)}</select></label></div>
+    <ServicePanel view="catalog" activeView={activeView}>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end"><div className="min-w-0 flex-1"><h2 className="text-lg font-semibold text-ink-700">Catalog offerings</h2><p className="mt-1 text-xs text-ink-400" aria-live="polite">{servicesQuery.isLoading ? "Loading services…" : `${activeServices.length} matching service${activeServices.length === 1 ? "" : "s"} loaded${servicesQuery.hasNextPage ? "; more available" : ""}`}</p></div><label className="relative block lg:w-80"><span className="sr-only">Search services</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" /><input type="search" maxLength={200} className="input-base input-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search services…" /></label><label className="lg:w-52"><span className="sr-only">Filter by category</span><select className="input-base" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categories.map((value) => <option key={value}>{value}</option>)}</select></label></div>
       {serviceSummary?.categoryOptionsTruncated && <Alert variant="info" title="Category choices are abbreviated">Search still covers the complete active catalog, including categories not shown in this filter.</Alert>}
       {servicesQuery.isLoading ? <RouteSkeleton rows={4} /> : servicesQuery.isError && !activeServices.length ? <ErrorState title="Could not load the service catalog" description="Catalog data is temporarily unavailable." onRetry={() => servicesQuery.refetch()} retrying={servicesQuery.isFetching} /> : activeServices.length === 0 ? <EmptyState icon={<Package className="h-5 w-5" />} title={search || category ? "No services match these filters" : "No active services"} description={search || category ? "Clear the current filters to see more services." : canManageCatalog ? "Publish the first service to give requesters a consistent path." : "No active catalog offerings are available."} action={search || category ? <Button variant="secondary" onClick={() => { setSearch(""); setDebouncedSearch(""); setCategory(""); }}>Clear filters</Button> : canManageCatalog ? <Button onClick={() => setShowForm(true)} leadingIcon={<Plus className="h-4 w-4" />}>Add service</Button> : undefined} /> : <><ServiceResults services={activeServices} canManage={canManageCatalog} onEdit={setEditing} onDeactivate={service => { setNotice(null); setDeactivating(service); }} />{servicesQuery.isFetchNextPageError && <Alert variant="danger" title="More services could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void servicesQuery.fetchNextPage()}>Retry</Button>}>The catalog entries already shown remain available.</Alert>}{servicesQuery.hasNextPage && !servicesQuery.isFetchNextPageError && <div className="flex justify-center"><Button variant="secondary" onClick={() => void servicesQuery.fetchNextPage()} pending={servicesQuery.isFetchingNextPage} pendingLabel="Loading more…">Load more services</Button></div>}</>}
-    </section>}
+    </ServicePanel>
 
-    {activeView === "requests" && <section id="service-panel-requests" role="tabpanel" aria-labelledby="service-tab-requests requests-heading" className="space-y-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end"><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><ShoppingCart className="h-4 w-4 text-ink-500" aria-hidden="true" /><h2 id="requests-heading" className="text-lg font-semibold text-ink-700">Request operations</h2></div><p className="mt-1 text-xs text-ink-400">{requestsQuery.isLoading ? "Loading service requests…" : `${requests.length} matching request${requests.length === 1 ? "" : "s"} loaded${requestsQuery.hasNextPage ? "; more available" : ""}`}</p></div><label className="relative block lg:w-72"><span className="sr-only">Search service requests</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" /><input type="search" maxLength={200} className="input-base input-search" value={requestSearch} onChange={(event) => setRequestSearch(event.target.value)} placeholder="Search ticket or service…" /></label><div className="grid grid-cols-2 gap-2 lg:w-[22rem]"><label><span className="sr-only">Filter approval state</span><select className="input-base" value={approvalFilter} onChange={(event) => setApprovalFilter(event.target.value)}><option value="">All approvals</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="not_required">Not required</option></select></label><label><span className="sr-only">Filter fulfillment state</span><select className="input-base" value={fulfillmentFilter} onChange={(event) => setFulfillmentFilter(event.target.value)}><option value="">All fulfillment</option><option value="pending">Pending</option><option value="fulfilled">Fulfilled</option><option value="cancelled">Cancelled</option></select></label></div></div>
+    <ServicePanel view="requests" activeView={activeView}>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end"><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><ShoppingCart className="h-4 w-4 text-ink-500" aria-hidden="true" /><h2 className="text-lg font-semibold text-ink-700">Request operations</h2></div><p className="mt-1 text-xs text-ink-400">{requestsQuery.isLoading ? "Loading service requests…" : `${requests.length} matching request${requests.length === 1 ? "" : "s"} loaded${requestsQuery.hasNextPage ? "; more available" : ""}`}</p></div><label className="relative block lg:w-72"><span className="sr-only">Search service requests</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" /><input type="search" maxLength={200} className="input-base input-search" value={requestSearch} onChange={(event) => setRequestSearch(event.target.value)} placeholder="Search ticket or service…" /></label><div className="grid grid-cols-2 gap-2 lg:w-[22rem]"><label><span className="sr-only">Filter approval state</span><select className="input-base" value={approvalFilter} onChange={(event) => setApprovalFilter(event.target.value)}><option value="">All approvals</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="not_required">Not required</option></select></label><label><span className="sr-only">Filter fulfillment state</span><select className="input-base" value={fulfillmentFilter} onChange={(event) => setFulfillmentFilter(event.target.value)}><option value="">All fulfillment</option><option value="pending">Pending</option><option value="fulfilled">Fulfilled</option><option value="cancelled">Cancelled</option></select></label></div></div>
       {!authQuery.isLoading && !canOperateRequests && <Alert variant="info" title="Request workflow is read only">Approval and fulfillment changes are available only to an authenticated demo administrator. Production request state is owned by the connected ticketing system.</Alert>}
       {requestsQuery.isLoading ? <RouteSkeleton rows={3} /> : requestsQuery.isError && !requests.length ? <ErrorState title="Could not load service requests" description="No decisions can be made until current request state is available." onRetry={() => requestsQuery.refetch()} retrying={requestsQuery.isFetching} /> : requests.length === 0 ? <EmptyState icon={<ShoppingCart className="h-5 w-5" />} title={requestSearch || approvalFilter || fulfillmentFilter ? "No requests match these filters" : "No service requests yet"} description={requestSearch || approvalFilter || fulfillmentFilter ? "Clear the filters to return to the complete request queue." : "Requests will appear here after they are submitted from a ticket workflow."} action={requestSearch || approvalFilter || fulfillmentFilter ? <Button variant="secondary" onClick={() => { setRequestSearch(""); setDebouncedRequestSearch(""); setApprovalFilter(""); setFulfillmentFilter(""); }}>Clear filters</Button> : undefined} /> : <><RequestResults requests={requests} canManage={canOperateRequests} pending={requestMut.isPending} onAction={action => { setNotice(null); setRequestAction(action); }} />{requestsQuery.isFetchNextPageError && <Alert variant="danger" title="More requests could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void requestsQuery.fetchNextPage()}>Retry</Button>}>The requests already shown remain available.</Alert>}{requestsQuery.hasNextPage && !requestsQuery.isFetchNextPageError && <div className="flex justify-center"><Button variant="secondary" onClick={() => void requestsQuery.fetchNextPage()} pending={requestsQuery.isFetchingNextPage} pendingLabel="Loading more…">Load more requests</Button></div>}</>}
-    </section>}
+    </ServicePanel>
 
     {canManageCatalog && <ServiceFormDialog open={showForm || Boolean(editing)} service={editing} onClose={() => { if (!createMut.isPending && !updateMut.isPending) { setShowForm(false); setEditing(null); createMut.reset(); updateMut.reset(); } }} onSubmit={(payload) => editing ? updateMut.mutate({ id: editing.id, payload }) : createMut.mutate(payload)} pending={createMut.isPending || updateMut.isPending} error={createMut.error || updateMut.error} />}
     {canManageCatalog && deactivating && (
@@ -198,7 +206,21 @@ export default function ServicesPage() {
   </PageFrame>;
 }
 
-function Metric({ label, value, featured, attention }: { label: string; value: number; featured?: boolean; attention?: boolean }) { return <div className={`rounded-2xl border p-4 ${attention ? "border-amber-400/40 bg-[var(--color-warning-soft)]" : featured ? "border-clay-200 bg-[var(--color-primary-soft)]" : "border-linen-300 bg-linen-50"}`}><p className="text-xs font-medium text-ink-500">{label}</p><p className="mt-2 font-serif text-3xl tabular-nums text-ink-700">{value}</p></div>; }
+function Metric({ label, value, featured, attention }: {
+  label: string;
+  value: number;
+  featured?: boolean;
+  attention?: boolean;
+}) {
+  const tone = attention ? "border-amber-400/40 bg-[var(--color-warning-soft)]" : featured ? "border-clay-200 bg-[var(--color-primary-soft)]" : "border-linen-300 bg-linen-50";
+  return (
+    <div className={`flex min-w-0 flex-col justify-between gap-2 rounded-2xl border p-4 max-sm:last:col-span-2 max-sm:last:flex-row max-sm:last:items-center ${tone}`}>
+      <p className="text-xs font-medium text-ink-500">{label}</p>
+      <p className="min-w-0 font-serif text-2xl tabular-nums text-ink-700 [overflow-wrap:anywhere] sm:text-3xl">{value.toLocaleString("en-US")}</p>
+    </div>
+  );
+}
+
 function RouteSkeleton({ rows }: { rows: number }) { return <div className="card-surface space-y-3 p-4" aria-label="Loading content">{Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-16" />)}</div>; }
 
 function ServiceResults({ services, canManage, ...handlers }: CatalogHandlers & { services: ServiceItem[]; canManage: boolean }) {
