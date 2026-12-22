@@ -34,16 +34,11 @@ function crossesAuthorizationBoundary(previous: AuthContext, next: AuthContext) 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [navigationOpen, setNavigationOpen] = useState(false);
   const [authState, setAuthState] = useState<"checking" | "authenticated" | "error">("checking");
   const [authContext, setAuthContext] = useState<AuthContext | null>(null);
   const [authAttempt, setAuthAttempt] = useState(0);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const navigationRef = useRef<HTMLDialogElement>(null);
   const currentNavigationItem = getCurrentNavigationItem(pathname);
-
-  useEffect(() => {
-    setNavigationOpen(false);
-  }, [pathname]);
 
   useEffect(() => {
     if (isPublicRoute(pathname)) {
@@ -86,47 +81,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [authAttempt, pathname, router]);
-
-  useEffect(() => {
-    if (!navigationOpen) return;
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const navigation = document.getElementById("app-navigation");
-    const focusable = navigation?.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    );
-    const closeButton = navigation?.querySelector<HTMLElement>(
-      'button[aria-label="Close navigation"]'
-    );
-    (closeButton || focusable?.[0])?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setNavigationOpen(false);
-        menuButtonRef.current?.focus();
-        return;
-      }
-
-      if (event.key !== "Tab" || !focusable?.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [navigationOpen]);
 
   if (isPublicRoute(pathname)) return <>{children}</>;
 
@@ -172,19 +126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           Skip to content
         </a>
 
-        <Sidebar open={navigationOpen} onClose={() => setNavigationOpen(false)} />
-
-        {navigationOpen && (
-          <button
-            type="button"
-            aria-label="Close navigation"
-            className="fixed inset-0 z-40 bg-[#010D1B]/70 backdrop-blur-sm lg:hidden"
-            onClick={() => {
-              setNavigationOpen(false);
-              menuButtonRef.current?.focus();
-            }}
-          />
-        )}
+        <Sidebar ref={navigationRef} />
 
         <div className="flex min-h-screen w-full min-w-0 flex-col lg:pl-[var(--app-sidebar-width)]">
           <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-linen-300 bg-linen-50/95 px-4 shadow-[0_1px_0_rgba(1,13,27,0.02)] backdrop-blur-md lg:hidden">
@@ -202,12 +144,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <LoginLink className="whitespace-nowrap max-[360px]:px-2 max-[360px]:[&_svg]:hidden border-linen-400 bg-white text-ink-700 shadow-sm hover:bg-linen-200" />
               )}
               <button
-                ref={menuButtonRef}
                 type="button"
                 aria-label="Open navigation"
                 aria-controls="app-navigation"
-                aria-expanded={navigationOpen}
-                onClick={() => setNavigationOpen(true)}
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  event.currentTarget.focus();
+                  navigationRef.current?.showModal();
+                }}
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-linen-400 bg-white px-3 text-ink-600 shadow-sm transition-colors hover:bg-linen-200 focus:outline-none focus:ring-2 focus:ring-clay-400 focus:ring-offset-2"
               >
                 <Menu className="h-5 w-5" aria-hidden="true" />
