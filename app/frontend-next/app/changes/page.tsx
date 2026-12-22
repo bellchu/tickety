@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -15,7 +15,9 @@ import {
 import { api } from "@/lib/api";
 import type { AuthContext, ChangeApproval, ChangeRecord, UserOut } from "@/lib/types";
 import { cn, formatTimeAgo, priorityColor } from "@/lib/utils";
-import { formatLocalDateTime } from "@/lib/date-time";
+import { formatLocalDateTime, resolvedLocalTimeZone } from "@/lib/date-time";
+import { changeSchedule, type ChangeTimeInput } from "@/lib/change-schedule";
+import { ChangeTimeField } from "@/components/changes/ChangeTimeField";
 import { Alert, Button, ConfirmDialog, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, IconButton, ListText, Skeleton } from "@/components/ui";
 import { RegisterActions, RegisterTitle } from "@/components/ui/RegisterActions";
 import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLayout";
@@ -288,17 +290,68 @@ function ChangeCard({ change, canEdit, canDelete, onView, onEdit, onDelete }: Ch
 }
 
 function ChangeFormDialog({ open, change, users, usersUnavailable, onOpenChange, onSubmit, pending, error }: { open: boolean; change: ChangeRecord | null; users: UserOut[]; usersUnavailable: boolean; onOpenChange: (open: boolean) => void; onSubmit: (payload: Partial<ChangeRecord>) => void; pending: boolean; error: unknown }) {
-  const [title, setTitle] = useState(change?.title ?? ""); const [description, setDescription] = useState(change?.description ?? ""); const [type, setType] = useState(change?.change_type ?? "Normal"); const [status, setStatus] = useState(change?.status ?? "Draft"); const [priority, setPriority] = useState(change?.priority ?? "P2"); const [risk, setRisk] = useState(change?.risk_level ?? "Low"); const [impact, setImpact] = useState(change?.impact ?? ""); const [rollback, setRollback] = useState(change?.rollback_plan ?? ""); const [testPlan, setTestPlan] = useState(change?.test_plan ?? ""); const [start, setStart] = useState(change?.scheduled_start?.slice(0, 16) ?? ""); const [end, setEnd] = useState(change?.scheduled_end?.slice(0, 16) ?? ""); const [assignedTo, setAssignedTo] = useState(change?.assigned_to ?? "");
+  const formId = useId();
+  const [title, setTitle] = useState(change?.title ?? "");
+  const [description, setDescription] = useState(change?.description ?? "");
+  const [type, setType] = useState(change?.change_type ?? "Normal");
+  const [status, setStatus] = useState(change?.status ?? "Draft");
+  const [priority, setPriority] = useState(change?.priority ?? "P2");
+  const [risk, setRisk] = useState(change?.risk_level ?? "Low");
+  const [impact, setImpact] = useState(change?.impact ?? "");
+  const [rollback, setRollback] = useState(change?.rollback_plan ?? "");
+  const [testPlan, setTestPlan] = useState(change?.test_plan ?? "");
+  const [start, setStart] = useState<ChangeTimeInput>();
+  const [end, setEnd] = useState<ChangeTimeInput>();
+  const [assignedTo, setAssignedTo] = useState(change?.assigned_to ?? "");
   const statusOptions = change
     ? [change.status, ...(CHANGE_TRANSITIONS[change.status] ?? [])]
     : CREATE_STATUSES;
-  const invalidWindow = Boolean(start && end && new Date(end) <= new Date(start));
-  return <Dialog open={open} onOpenChange={onOpenChange} title={change ? "Edit change" : "Create change"} description="Document scope, controls, ownership, and execution timing before review." dismissible={!pending} className="max-w-3xl" footer={<><Button variant="secondary" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button><Button pending={pending} pendingLabel={change ? "Saving…" : "Creating…"} disabled={!title.trim() || invalidWindow} onClick={() => onSubmit({ title: title.trim(), description: description.trim(), change_type: type, status, priority, risk_level: risk, impact: impact.trim() || null, rollback_plan: rollback.trim() || null, test_plan: testPlan.trim() || null, scheduled_start: start ? new Date(start).toISOString() : null, scheduled_end: end ? new Date(end).toISOString() : null, assigned_to: assignedTo || null })}>{change ? "Save changes" : "Create change"}</Button></>}>
-    <div className="space-y-5">{Boolean(error) && <Alert variant="danger" title={change ? "Changes were not saved" : "Change was not created"}>{errorMessage(error)}</Alert>}{usersUnavailable && <Alert variant="warning" title="Assignees unavailable">The user directory could not be loaded. You can save this change without an assignee.</Alert>}<Field label="Title" required><input autoFocus className="input-base" maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="What will change?" /></Field><Field label="Description"><textarea className="input-base min-h-24 resize-y" maxLength={20_000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Purpose, scope, dependencies, and expected outcome" /></Field>
+  const schedule = changeSchedule(change, start, end);
+  const submit = () => {
+    if (!schedule.fields || !title.trim() || pending) return;
+    onSubmit({
+      title: title.trim(),
+      description: description.trim(),
+      change_type: type,
+      status,
+      priority,
+      risk_level: risk,
+      impact: impact.trim() || null,
+      rollback_plan: rollback.trim() || null,
+      test_plan: testPlan.trim() || null,
+      ...schedule.fields,
+      assigned_to: assignedTo || null,
+    });
+  };
+
+  return <Dialog
+    open={open}
+    onOpenChange={onOpenChange}
+    title={change ? "Edit change" : "Create change"}
+    description="Document scope, controls, ownership, and execution timing before review."
+    dismissible={!pending}
+    className="max-w-3xl"
+    footer={
+      <>
+        <Button variant="secondary" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button>
+        <Button type="submit" form={formId} pending={pending} pendingLabel={change ? "Saving…" : "Creating…"} disabled={!title.trim() || !schedule.fields}>
+          {change ? "Save changes" : "Create change"}
+        </Button>
+      </>
+    }
+  >
+    <form id={formId} className="space-y-5" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      {Boolean(error) && <Alert variant="danger" title={change ? "Changes were not saved" : "Change was not created"}>{errorMessage(error)}</Alert>}{usersUnavailable && <Alert variant="warning" title="Assignees unavailable">The user directory could not be loaded. You can save this change without an assignee.</Alert>}<Field label="Title" required><input autoFocus required className="input-base" maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="What will change?" /></Field><Field label="Description"><textarea className="input-base min-h-24 resize-y" maxLength={20_000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Purpose, scope, dependencies, and expected outcome" /></Field>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"><Field label="Status"><select className="input-base" value={status} onChange={(event) => setStatus(event.target.value)}>{statusOptions.map((item) => <option key={item}>{item}</option>)}</select></Field><Field label="Change type"><select className="input-base" value={type} onChange={(event) => setType(event.target.value)}>{TYPES.map((item) => <option key={item}>{item}</option>)}</select></Field><Field label="Risk"><select className="input-base" value={risk} onChange={(event) => setRisk(event.target.value)}>{RISKS.map((item) => <option key={item}>{item}</option>)}</select></Field><Field label="Priority"><select className="input-base" value={priority} onChange={(event) => setPriority(event.target.value)}>{PRIORITIES.map((item) => <option key={item}>{item}</option>)}</select></Field><Field label="Assignee"><select className="input-base" value={assignedTo} onChange={(event) => setAssignedTo(event.target.value)} disabled={usersUnavailable}><option value="">Unassigned</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></Field></div>
-      <div className="grid gap-4 sm:grid-cols-2"><Field label="Scheduled start"><input type="datetime-local" className="input-base" value={start} onChange={(event) => setStart(event.target.value)} /></Field><Field label="Scheduled end"><input type="datetime-local" className="input-base" value={end} min={start || undefined} onChange={(event) => setEnd(event.target.value)} aria-invalid={invalidWindow} /></Field></div>{invalidWindow && <Alert variant="danger" title="Invalid schedule">The end time must be later than the start time.</Alert>}
+      <fieldset className="min-w-0 rounded-xl border border-linen-400 p-3">
+        <legend className="max-w-full px-1 text-xs font-semibold text-ink-700 [overflow-wrap:anywhere]">Schedule · {resolvedLocalTimeZone()}</legend>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <ChangeTimeField label="Scheduled start" time={schedule.start} onChange={setStart} />
+          <ChangeTimeField label="Scheduled end" time={schedule.end} onChange={setEnd} />
+        </div>
+      </fieldset>
       <Field label="Impact"><textarea className="input-base min-h-20 resize-y" maxLength={2_000} value={impact} onChange={(event) => setImpact(event.target.value)} placeholder="Customer, service, security, and operational impact" /></Field><div className="grid gap-4 sm:grid-cols-2"><Field label="Rollback plan"><textarea className="input-base min-h-28 resize-y" maxLength={20_000} value={rollback} onChange={(event) => setRollback(event.target.value)} placeholder="Trigger, steps, owner, and recovery validation" /></Field><Field label="Test plan"><textarea className="input-base min-h-28 resize-y" maxLength={20_000} value={testPlan} onChange={(event) => setTestPlan(event.target.value)} placeholder="Pre-change checks and success criteria" /></Field></div>
-    </div>
+    </form>
   </Dialog>;
 }
 
