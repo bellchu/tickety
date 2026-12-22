@@ -4,12 +4,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertOctagon,
-  Eye,
   Link,
-  Pencil,
   Plus,
   Search,
-  Trash2,
   Unlink,
 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -29,6 +26,7 @@ import {
   ListText,
   Skeleton,
 } from "@/components/ui";
+import { ProblemActions, ProblemTitle } from "@/components/problems/ProblemActions";
 import { ProblemConfirmation } from "@/components/problems/ProblemConfirmation";
 import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLayout";
 
@@ -131,6 +129,17 @@ export default function ProblemsPage() {
     updateMutation.reset();
   };
 
+  const itemActions = (problem: Problem): ItemActions => ({
+    problem,
+    canManage,
+    onView: () => setViewing(problem),
+    onEdit: () => {
+      resetMutationErrors();
+      setFormProblem(problem);
+    },
+    onDelete: () => setDeleting(problem),
+  });
+
   return (
     <PageFrame width="wide" className="pb-10">
       <PageHeader eyebrow="Service governance" icon={<AlertOctagon className="h-4 w-4" />} title="Problems" description="Investigate recurring incidents, document root causes, and connect durable fixes to affected tickets." actions={canManage ? <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={() => { resetMutationErrors(); setFormProblem(null); }}>New problem</Button> : undefined} />
@@ -154,20 +163,20 @@ export default function ProblemsPage() {
       </SummaryStrip>}
 
       <section className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-[var(--shadow-card)]">
-        <div className="flex flex-col gap-3 border-b border-linen-400 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 border-b border-linen-400 p-4 md:flex-row md:items-center md:justify-between">
           <div>
             <h2 ref={registerHeading} tabIndex={-1} className="text-sm font-semibold text-ink-800">Problem register</h2>
             <p className="mt-0.5 text-xs text-ink-500" aria-live="polite">{problemsQuery.isLoading ? "Loading problem records…" : `${filtered.length}${filteredTotal === undefined ? "" : ` of ${filteredTotal}`} ${(filteredTotal ?? filtered.length) === 1 ? "record" : "records"} loaded${problemsQuery.hasNextPage ? "; more available" : ""}`}</p>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <label className="relative">
+          <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_12rem] md:w-[29rem]">
+            <label className="relative min-w-0">
               <span className="sr-only">Search problems</span>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-              <input className="input-base min-h-10 pl-9 sm:w-64" type="search" maxLength={200} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search title, category, owner…" />
+              <input className="input-base input-search min-h-10" type="search" maxLength={200} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, category or owner" />
             </label>
             <label>
               <span className="sr-only">Filter by status</span>
-              <select className="input-base min-h-10 sm:w-52" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <select className="input-base min-h-10" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
                 {STATUS_FILTERS.map((status) => <option key={status || "all"} value={status}>{status || "All statuses"}</option>)}
               </select>
             </label>
@@ -182,17 +191,29 @@ export default function ProblemsPage() {
           <>
             <DataTableViewport label="Problem register" className="hidden md:block">
               <DataTable className="min-w-[700px]">
-                <colgroup><col className="w-[34%]" /><col className="w-[20%]" /><col className="w-[20%]" /><col className="w-[16%]" /><col className="w-[10%]" /></colgroup>
+                <colgroup>
+                  <col />
+                  <col className="w-[22%]" />
+                  <col className="w-[18%]" />
+                  <col className="w-[17%]" />
+                  {canManage && <col className="w-36" />}
+                </colgroup>
                 <thead className="border-b border-linen-400 bg-linen-100 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-500">
-                  <tr><th className="px-5 py-3">Problem</th><th className="px-4 py-3">State</th><th className="px-4 py-3">Scope</th><th className="px-4 py-3">Owner</th><th className="px-5 py-3 text-right"><span className="sr-only">Actions</span></th></tr>
+                  <tr>
+                    <th scope="col" className="py-3 pl-4 pr-2">Problem</th>
+                    <th scope="col" className="px-2 py-3">State</th>
+                    <th scope="col" className="px-2 py-3">Scope</th>
+                    <th scope="col" className="px-2 py-3">Owner</th>
+                    {canManage && <th scope="col" className="py-3 pl-2 pr-4 text-right">Actions</th>}
+                  </tr>
                 </thead>
                 <tbody className="divide-y divide-linen-300">
-                  {filtered.map((problem) => <ProblemRow key={problem.id} problem={problem} canManage={canManage} onView={() => setViewing(problem)} onEdit={() => { resetMutationErrors(); setFormProblem(problem); }} onDelete={() => setDeleting(problem)} />)}
+                  {filtered.map((problem) => <ProblemRow key={problem.id} {...itemActions(problem)} />)}
                 </tbody>
               </DataTable>
             </DataTableViewport>
             <div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">
-              {filtered.map((problem) => <ProblemCard key={problem.id} problem={problem} canManage={canManage} onView={() => setViewing(problem)} onEdit={() => { resetMutationErrors(); setFormProblem(problem); }} onDelete={() => setDeleting(problem)} />)}
+              {filtered.map((problem) => <ProblemCard key={problem.id} {...itemActions(problem)} />)}
             </div>
             {problemsQuery.isFetchNextPageError && <div className="border-t border-linen-300 p-4"><Alert variant="danger" title="More problems could not be loaded" action={<Button size="sm" variant="secondary" onClick={() => void problemsQuery.fetchNextPage()}>Retry</Button>}>The problem records already shown remain available.</Alert></div>}
             {problemsQuery.hasNextPage && !problemsQuery.isFetchNextPageError && <div className="flex justify-center border-t border-linen-300 p-4"><Button variant="secondary" onClick={() => void problemsQuery.fetchNextPage()} pending={problemsQuery.isFetchingNextPage} pendingLabel="Loading more…">Load more problems</Button></div>}
@@ -221,17 +242,58 @@ function RegisterSkeleton() {
 
 type ItemActions = { problem: Problem; canManage: boolean; onView: () => void; onEdit: () => void; onDelete: () => void };
 
+function ticketCount(count: number) {
+  return `${count.toLocaleString("en-US")} linked ticket${count === 1 ? "" : "s"}`;
+}
+
 function ProblemRow({ problem, canManage, onView, onEdit, onDelete }: ItemActions) {
-  return <tr className="transition-colors hover:bg-linen-100/80">
-    <td className="px-5 py-4"><button onClick={onView} className="block w-full min-w-0 text-left focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"><ListText text={problem.title} lines={2} className="font-semibold leading-5 text-ink-800" /><span className="mt-1 block font-mono text-[11px] text-ink-400">{problem.id.slice(0, 8).toUpperCase()}</span></button></td>
-    <td className="px-4 py-4"><StatusPill value={problem.status} />{problem.priority && <div className="mt-2"><PriorityPill value={problem.priority} /></div>}</td>
-    <td className="px-4 py-4"><ListText text={problem.category || "Uncategorized"} lines={2} className="text-xs font-medium text-ink-600" /><span className="mt-1 block text-[11px] tabular-nums text-ink-400">{problem.linked_tickets_count} linked ticket{problem.linked_tickets_count === 1 ? "" : "s"}</span></td><td className="px-4 py-4"><ListText text={problem.assigned_name || "Unassigned"} lines={2} className="text-xs text-ink-600" /></td>
-    <td className="px-5 py-4"><div className="flex justify-end gap-1"><IconButton size="sm" aria-label={`View ${problem.title}`} icon={<Eye className="h-4 w-4" />} onClick={onView} />{canManage && <><IconButton size="sm" aria-label={`Edit ${problem.title}`} icon={<Pencil className="h-4 w-4" />} onClick={onEdit} /><IconButton size="sm" aria-label={`Delete ${problem.title}`} icon={<Trash2 className="h-4 w-4" />} onClick={onDelete} className="text-rust-600 hover:bg-rust-400/10" /></>}</div></td>
-  </tr>;
+  return (
+    <tr className="transition-colors hover:bg-linen-100/80">
+      <td className="py-4 pl-4 pr-2"><ProblemTitle problem={problem} onView={onView} /></td>
+      <td className="px-2 py-4">
+        <StatusPill value={problem.status} />
+        {problem.priority && <div className="mt-2"><PriorityPill value={problem.priority} /></div>}
+      </td>
+      <td className="px-2 py-4">
+        <ListText text={problem.category || "Uncategorized"} lines={2} className="text-xs font-medium text-ink-600" />
+        <span className="mt-1 block text-xs tabular-nums text-ink-500">{ticketCount(problem.linked_tickets_count)}</span>
+      </td>
+      <td className="px-2 py-4">
+        <ListText text={problem.assigned_name || "Unassigned"} lines={2} className="text-xs text-ink-600" />
+      </td>
+      {canManage && (
+        <td className="py-4 pl-2 pr-4">
+          <ProblemActions problem={problem} onEdit={onEdit} onDelete={onDelete} />
+        </td>
+      )}
+    </tr>
+  );
 }
 
 function ProblemCard({ problem, canManage, onView, onEdit, onDelete }: ItemActions) {
-  return <DataListCard><div className="flex min-w-0 items-start justify-between gap-3"><button onClick={onView} className="min-w-0 flex-1 text-left"><ListText text={problem.title} lines={2} className="font-semibold leading-5 text-ink-800" /><span className="mt-1 block font-mono text-[11px] text-ink-400">{problem.id.slice(0, 8).toUpperCase()}</span></button>{problem.priority && <PriorityPill value={problem.priority} />}</div><div className="mt-4 flex flex-wrap items-center gap-2"><StatusPill value={problem.status} /><ListText text={problem.category || "Uncategorized"} lines={2} className="w-full text-xs text-ink-500 xs:w-auto xs:max-w-[14rem]" /><span className="text-xs whitespace-nowrap text-ink-500">{problem.linked_tickets_count} linked</span></div><div className="mt-4 flex min-w-0 items-center justify-between gap-3 border-t border-linen-300 pt-3"><ListText text={problem.assigned_name || "Unassigned"} lines={2} className="flex-1 text-xs text-ink-500" /><div className="flex shrink-0 gap-1"><IconButton size="sm" aria-label={`View ${problem.title}`} icon={<Eye className="h-4 w-4" />} onClick={onView} />{canManage && <><IconButton size="sm" aria-label={`Edit ${problem.title}`} icon={<Pencil className="h-4 w-4" />} onClick={onEdit} /><IconButton size="sm" aria-label={`Delete ${problem.title}`} icon={<Trash2 className="h-4 w-4" />} onClick={onDelete} className="text-rust-600" /></>}</div></div></DataListCard>;
+  return (
+    <DataListCard>
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <ProblemTitle problem={problem} onView={onView} />
+        {problem.priority && <div className="shrink-0"><PriorityPill value={problem.priority} /></div>}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <StatusPill value={problem.status} />
+        <span className="text-xs tabular-nums text-ink-500">{ticketCount(problem.linked_tickets_count)}</span>
+      </div>
+      <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-ink-500">Category</dt>
+        <dd><ListText text={problem.category || "Uncategorized"} className="font-medium text-ink-700" /></dd>
+        <dt className="text-ink-500">Owner</dt>
+        <dd><ListText text={problem.assigned_name || "Unassigned"} className="font-medium text-ink-700" /></dd>
+      </dl>
+      {canManage && (
+        <div className="mt-4 border-t border-linen-300 pt-3">
+          <ProblemActions problem={problem} onEdit={onEdit} onDelete={onDelete} />
+        </div>
+      )}
+    </DataListCard>
+  );
 }
 
 type ProblemFormProps = { open: boolean; problem: Problem | null; users: UserOut[]; usersUnavailable: boolean; onOpenChange: (open: boolean) => void; onSubmit: (payload: ProblemPayload) => void; pending: boolean; error: unknown };
