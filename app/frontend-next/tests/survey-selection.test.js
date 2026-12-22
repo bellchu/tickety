@@ -1,21 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { loadPureTs } = require("./helpers/load-pure-ts");
-const { surveySelection, surveyTicketSearch } = loadPureTs("survey-selection.ts");
-
-test("survey search only exposes results for a valid, applied query", () => {
-  for (const symbol of ["a", "李", "𠮷"]) {
-    for (const length of [0, 1, 199, 200, 201]) {
-      const term = symbol.repeat(length);
-      for (const applied of ["", "previous", term]) {
-        const state = surveyTicketSearch(" " + term + " ", applied);
-        assert.equal(state.ready, length <= 200 && applied === term);
-        assert.equal(Boolean(state.error), length > 200);
-      }
-    }
-  }
-  assert.equal(surveyTicketSearch("a\0b", "a\0b").ready, false);
-});
+const { surveySelection } = loadPureTs("survey-selection.ts");
 
 test("survey delivery always uses the ticket and active template present in the displayed options", () => {
   const tickets = Object.freeze([{ id: "T1" }, { id: "T2" }]);

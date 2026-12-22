@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
+import { useDebounce } from "use-debounce";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Clock3, Plus, Ticket as TicketIcon, Timer } from "lucide-react";
 import { Alert, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
+import { SearchField } from "@/components/ui/SearchField";
 import { api } from "@/lib/api";
+import { ticketSearchState } from "@/lib/ticket-search";
+import { timeEntryDraft } from "@/lib/time-entry";
 import { formatLocalDateTime, resolvedLocalTimeZone } from "@/lib/date-time";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
@@ -51,7 +55,7 @@ export default function TimePage() {
     queryFn: () => api.getTicketsPage({ sort: "updated", limit: 100 }),
   });
   const createMutation = useMutation({
-    mutationFn: ({ ticketId, description, minutes }: { ticketId: string; description: string; minutes: number }) => api.createTimeEntry(ticketId, description, minutes),
+    mutationFn: ({ ticketId, description, minutes }: TimeEntryInput) => api.createTimeEntry(ticketId, description, minutes),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["timeEntries"] });
       void queryClient.invalidateQueries({ queryKey: ["timeSummary"] });
@@ -100,7 +104,7 @@ export default function TimePage() {
           </nav>
         </>}
       </section>
-      <LogTimeDialog key={formOpen ? "open" : "closed"} open={formOpen} onOpenChange={(open) => { if (!open) createMutation.reset(); setFormOpen(open); }} onSubmit={(ticketId, description, minutes) => createMutation.mutate({ ticketId, description, minutes })} pending={createMutation.isPending} error={createMutation.error} />
+      <LogTimeDialog key={formOpen ? "open" : "closed"} open={formOpen} onOpenChange={(open) => { if (!open) createMutation.reset(); setFormOpen(open); }} onSubmit={createMutation.mutate} pending={createMutation.isPending} error={createMutation.error} />
     </PageFrame>
   );
 }
@@ -109,26 +113,123 @@ function Metric({ label, value, detail, icon, loading }: { label: string; value:
   return <div className="rounded-2xl border border-linen-400 bg-linen-50 p-5 shadow-sm"><div className="flex items-start justify-between gap-3"><p className="text-xs font-semibold uppercase tracking-[0.1em] text-ink-400">{label}</p><span className="grid h-8 w-8 place-items-center rounded-lg bg-linen-200 text-ink-500">{icon}</span></div>{loading ? <><Skeleton className="mt-4 h-8 w-20" /><Skeleton className="mt-3 h-3 w-40" /></> : <><p className="mt-3 text-3xl font-semibold tracking-[-0.04em] tabular-nums text-ink-700">{value}</p><p className="mt-1 text-xs leading-5 text-ink-500">{detail}</p></>}</div>;
 }
 
-function LogTimeDialog({ open, onOpenChange, onSubmit, pending, error }: { open: boolean; onOpenChange: (open: boolean) => void; onSubmit: (ticketId: string, description: string, minutes: number) => void; pending: boolean; error: unknown }) {
+type TimeEntryInput = NonNullable<ReturnType<typeof timeEntryDraft>["entry"]>;
+
+interface LogTimeDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (entry: TimeEntryInput) => void;
+  pending: boolean;
+  error: unknown;
+}
+
+function LogTimeDialog({ open, onOpenChange, onSubmit, pending, error }: LogTimeDialogProps) {
   const [ticketId, setTicketId] = useState("");
   const [ticketSearch, setTicketSearch] = useState("");
-  const [debouncedTicketSearch, setDebouncedTicketSearch] = useState("");
   const [description, setDescription] = useState("");
   const [hours, setHours] = useState("");
   const [minutes, setMinutes] = useState("");
-  const totalMinutes = (Number.parseInt(hours, 10) || 0) * 60 + (Number.parseInt(minutes, 10) || 0);
-  const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedTicketSearch(ticketSearch.trim()), 300);
-    return () => window.clearTimeout(timer);
-  }, [ticketSearch]);
-  const ticketOptionsQuery = useQuery({
-    queryKey: ["tickets", "time-log-search", debouncedTicketSearch],
-    queryFn: () => api.getTicketsPage({ search: debouncedTicketSearch || undefined, sort: "updated", limit: 25 }),
-    enabled: open,
+  const noteErrorId = useId();
+  const durationId = useId();
+  const [appliedSearch] = useDebounce(ticketSearch.trim(), 300);
+  const search = ticketSearchState(ticketSearch, appliedSearch);
+  const ticketQuery = useQuery({
+    queryKey: ["tickets", "time-log-search", appliedSearch],
+    queryFn: ({ signal }) => api.getTicketsPage({
+      search: appliedSearch || undefined, sort: "updated", limit: 25, signal,
+    }),
+    enabled: open && search.ready,
   });
-  const ticketOptions = ticketOptionsQuery.data?.tickets ?? [];
-  return <Dialog open={open} onOpenChange={onOpenChange} title="Log time" description="Record completed effort against a ticket. This entry becomes part of its operational history." dismissible={!pending} closeOnBackdrop={!pending} footer={<><Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>Cancel</Button><Button onClick={() => onSubmit(ticketId, description.trim(), totalMinutes)} pending={pending} pendingLabel="Recording…" disabled={!ticketId || !description.trim() || totalMinutes <= 0 || totalMinutes > 1_440 || ticketOptionsQuery.isLoading || ticketOptionsQuery.isError}>Record time</Button></>}>
-    <div className="space-y-4">{errorMessage && <Alert variant="danger" title="Time was not recorded">{errorMessage}</Alert>}{ticketOptionsQuery.isError && <Alert variant="danger" title="Tickets are unavailable" action={<Button size="sm" variant="secondary" onClick={() => ticketOptionsQuery.refetch()}>Retry</Button>}>No time entry can be recorded until the ticket search recovers.</Alert>}<label className="block"><span className="text-sm font-medium text-ink-700">Find ticket</span><input className="input-base mt-2 w-full" type="search" value={ticketSearch} onChange={(event) => { setTicketSearch(event.target.value); setTicketId(""); }} placeholder="Search subject, requester, or ticket ID" /></label><label className="block"><span className="text-sm font-medium text-ink-700">Ticket <span className="text-semantic-danger">*</span></span><select className="input-base mt-2 w-full" value={ticketId} onChange={(event) => setTicketId(event.target.value)} disabled={ticketOptionsQuery.isLoading || ticketOptionsQuery.isError}><option value="">{ticketOptionsQuery.isLoading ? "Loading tickets…" : "Select a ticket"}</option>{ticketOptions.map((ticket) => <option key={ticket.id} value={ticket.id}>{ticket.subject}</option>)}</select>{ticketOptionsQuery.data?.hasMore && <span className="mt-1.5 block text-xs text-ink-400">More matches are available. Refine the search to find the intended ticket.</span>}</label><label className="block"><span className="text-sm font-medium text-ink-700">Work note <span className="text-semantic-danger">*</span></span><textarea className="input-base mt-2 min-h-24 w-full resize-y" maxLength={10_000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Describe the work completed" /></label><div className="grid grid-cols-2 gap-3"><label><span className="text-sm font-medium text-ink-700">Hours</span><input className="input-base mt-2 w-full" type="number" min="0" max="24" value={hours} onChange={(event) => setHours(event.target.value)} /></label><label><span className="text-sm font-medium text-ink-700">Minutes</span><input className="input-base mt-2 w-full" type="number" min="0" max="59" value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label></div><div className="rounded-xl bg-linen-200 px-4 py-3 text-sm text-ink-600" aria-live="polite">Total duration: <strong className="text-ink-700">{totalMinutes > 1_440 ? "Maximum 24h per entry" : totalMinutes > 0 ? formatDuration(totalMinutes) : "Not set"}</strong></div></div>
-  </Dialog>;
+  const page = search.ready && ticketQuery.isSuccess ? ticketQuery.data : undefined;
+  const tickets = page?.tickets ?? [];
+  const lookupFailed = search.ready && ticketQuery.isError;
+  const searching = !search.error && (!search.ready || ticketQuery.isFetching);
+  const prompt = search.error ? "Check your search"
+    : searching ? "Searching tickets…"
+    : lookupFailed ? "Tickets unavailable"
+    : tickets.length ? "Select a ticket" : "No tickets found";
+  const { ticket, entry, totalMinutes, durationError, invalidHours, invalidMinutes, noteError } = timeEntryDraft({
+    tickets, ticketId, description, hours, minutes,
+    ready: !pending && !searching,
+  });
+  const invalidTotal = Boolean(durationError && !invalidHours && !invalidMinutes);
+  const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Log time"
+      dismissible={!pending}
+      closeOnBackdrop={!pending}
+      footer={<div className="flex flex-wrap justify-end gap-2">
+        <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>Cancel</Button>
+        <Button onClick={() => { if (entry) onSubmit(entry); }} pending={pending} pendingLabel="Recording…" disabled={!entry}>Record time</Button>
+      </div>}
+    >
+      <fieldset disabled={pending} className="min-w-0 space-y-2 sm:space-y-4">
+        {errorMessage && <Alert variant="danger" title="Time was not recorded">{errorMessage}</Alert>}
+        <SearchField
+          label="Find ticket"
+          showLabel
+          clearLabel="Clear ticket search"
+          placeholder="Subject or requester"
+          value={ticketSearch}
+          error={search.error}
+          onChange={value => { setTicketId(""); setTicketSearch(value); }}
+        />
+        {lookupFailed && (
+          <Alert variant="danger" title="Tickets unavailable" action={<Button size="sm" variant="ghost" onClick={() => void ticketQuery.refetch()} pending={ticketQuery.isFetching} pendingLabel="Retrying…">Retry tickets</Button>}>
+            Try another search or retry this one.
+          </Alert>
+        )}
+        <div>
+          <label className="block">
+            <span className="text-sm font-medium text-ink-700">Ticket <span className="text-semantic-danger" aria-hidden="true">*</span></span>
+            <select className="input-base mt-1 w-full" required value={ticket?.id ?? ""} disabled={!tickets.length || searching} onChange={event => setTicketId(event.target.value)}>
+              <option value="">{prompt}</option>
+              {tickets.map(item => <option key={item.id} value={item.id}>{item.id} · {item.subject}</option>)}
+            </select>
+          </label>
+          <p role="status" className="mt-1 text-xs text-ink-500 empty:mt-0 [overflow-wrap:anywhere]">
+            {searching ? prompt
+              : ticket ? ""
+              : page?.hasMore ? "Showing the first 25 matches."
+              : page ? `${tickets.length} ${tickets.length === 1 ? "ticket" : "tickets"} found` : ""}
+          </p>
+        </div>
+        <div>
+          <label className="block">
+            <span className="text-sm font-medium text-ink-700">Work note <span className="text-semantic-danger" aria-hidden="true">*</span></span>
+            <textarea
+              className="input-base mt-1 block w-full resize-y sm:min-h-24"
+              rows={2}
+              required
+              aria-invalid={Boolean(noteError)}
+              aria-describedby={noteError ? noteErrorId : undefined}
+              value={description}
+              onChange={event => setDescription(event.target.value)}
+              placeholder="Describe the work completed"
+            />
+          </label>
+          {noteError && <p id={noteErrorId} role="alert" className="mt-1 text-xs text-semantic-danger">{noteError}</p>}
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-sm font-medium text-ink-700">
+            Hours
+            <input className="input-base mt-1 w-full" inputMode="numeric" placeholder="0" aria-describedby={durationId} aria-invalid={invalidHours || invalidTotal} value={hours} onChange={event => setHours(event.target.value)} />
+          </label>
+          <label className="text-sm font-medium text-ink-700">
+            Minutes
+            <input className="input-base mt-1 w-full" inputMode="numeric" placeholder="0" aria-describedby={durationId} aria-invalid={invalidMinutes || invalidTotal} value={minutes} onChange={event => setMinutes(event.target.value)} />
+          </label>
+        </div>
+        <div id={durationId} className="rounded-lg bg-linen-200 px-3 py-2 text-sm text-ink-600 [overflow-wrap:anywhere]" aria-live="polite" aria-atomic="true">
+          {durationError ? <span className="font-medium text-semantic-danger">{durationError}</span>
+            : ticket && totalMinutes ? <><strong className="text-ink-700">{formatDuration(totalMinutes)}</strong> on <bdi>{ticket.id}</bdi> · <bdi>{ticket.subject}</bdi></>
+            : <>Total duration: <strong className="text-ink-700">{totalMinutes ? formatDuration(totalMinutes) : "Not set"}</strong></>}
+        </div>
+      </fieldset>
+    </Dialog>
+  );
 }

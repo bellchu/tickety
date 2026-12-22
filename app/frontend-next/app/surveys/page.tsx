@@ -7,7 +7,8 @@ import { BarChart3, MessageSquareHeart, Send, Star } from "lucide-react";
 import { Alert, Badge, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
 import { SearchField } from "@/components/ui/SearchField";
 import { api } from "@/lib/api";
-import { surveySelection, surveyTicketSearch } from "@/lib/survey-selection";
+import { surveySelection } from "@/lib/survey-selection";
+import { ticketSearchState } from "@/lib/ticket-search";
 import { canManageOperationalRecords } from "@/lib/auth";
 import { formatLocalDateTime } from "@/lib/date-time";
 import type { SurveyOut, SurveyTemplate } from "@/lib/types";
@@ -134,7 +135,7 @@ function SendSurveyDialog({
   const [templateId, setTemplateId] = useState("");
   const [ticketSearch, setTicketSearch] = useState("");
   const [debouncedTicketSearch] = useDebounce(ticketSearch.trim(), 300);
-  const search = surveyTicketSearch(ticketSearch, debouncedTicketSearch);
+  const search = ticketSearchState(ticketSearch, debouncedTicketSearch);
   const ticketsQuery = useQuery({
     queryKey: ["survey-ticket-options", debouncedTicketSearch],
     queryFn: ({ signal }) => api.getSurveyEligibleTickets({

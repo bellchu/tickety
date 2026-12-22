@@ -220,7 +220,7 @@ export const api = {
     method: "PUT",
     body: JSON.stringify(payload),
   }),
-  getTicketsPage: async (options: import("./types").TicketListParams = {}) => {
+  getTicketsPage: async (options: import("./types").TicketListParams & { signal?: AbortSignal } = {}) => {
     const params = new URLSearchParams();
     if (options.status) params.set("status", options.status);
     if (options.priority) params.set("priority", options.priority);
@@ -231,7 +231,7 @@ export const api = {
     if (options.limit != null) params.set("limit", String(options.limit));
     if (options.offset != null) params.set("offset", String(options.offset));
     const path = `/tickets${params.size ? `?${params.toString()}` : ""}`;
-    const { data, response } = await fetchAPIResponse<import("./types").Ticket[]>(path);
+    const { data, response } = await fetchAPIResponse<import("./types").Ticket[]>(path, { signal: options.signal });
     return {
       tickets: data,
       limit: Number(response.headers.get("x-page-limit")) || options.limit || 100,

@@ -540,3 +540,15 @@ test("the provider picker requests unlinked agents without changing general dire
     assert.equal(url.searchParams.get("limit"), "200");
   }
 });
+
+test("ticket search forwards cancellation without including the signal in the query", async (t) => {
+  const { api } = loadApi();
+  const { signal } = new AbortController();
+  t.mock.method(global, "fetch", async (url, options) => {
+    assert.equal(options.signal, signal);
+    assert.equal(url, "/api/tickets?search=VPN+%26+login&sort=updated&limit=25");
+    return new Response('[{"id":"T2"}]', { headers: { "x-has-more": "true" } });
+  });
+  const page = await api.getTicketsPage({ search: "VPN & login", sort: "updated", limit: 25, signal });
+  assert.deepEqual(page, { tickets: [{ id: "T2" }], limit: 25, offset: 0, hasMore: true });
+});

@@ -1,0 +1,33 @@
+import type { Ticket } from "./types";
+
+interface TimeEntryDraft {
+  tickets: Ticket[];
+  ticketId: string;
+  description: string;
+  hours: string;
+  minutes: string;
+  ready: boolean;
+}
+
+export function timeEntryDraft({ tickets, ticketId, description, hours, minutes, ready }: TimeEntryDraft) {
+  const ticket = tickets.find(item => item.id === ticketId);
+  const note = description.trim();
+  const noteError = description && !note ? "Enter a work note."
+    : note.includes("\0") ? "Remove the null character."
+    : Array.from(note).length > 10_000 ? "Use 10,000 characters or fewer."
+    : undefined;
+
+  const invalidHours = !/^\d*$/.test(hours) || Number(hours) > 24;
+  const invalidMinutes = !/^\d*$/.test(minutes) || Number(minutes) > 59;
+  const total = Number(hours) * 60 + Number(minutes);
+  const durationError = invalidHours ? "Enter whole hours from 0 to 24."
+    : invalidMinutes ? "Enter whole minutes from 0 to 59."
+    : total > 1_440 ? "Record up to 24 hours per entry."
+    : (hours || minutes) && !total ? "Enter at least 1 minute."
+    : undefined;
+  const totalMinutes = durationError || !total ? null : total;
+  const entry = ready && ticket && note && !noteError && totalMinutes
+    ? { ticketId: ticket.id, description: note, minutes: totalMinutes }
+    : null;
+  return { ticket, noteError, durationError, invalidHours, invalidMinutes, totalMinutes, entry };
+}
