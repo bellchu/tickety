@@ -4,7 +4,7 @@ const { loadComponentTs, loadPureTs } = require("./helpers/load-pure-ts");
 const { descendants } = require("./helpers/react-tree");
 
 function renderNavigation(desktop, pathname = "/profile", role = "admin") {
-  const { Sidebar } = loadComponentTs("layout/Sidebar.tsx", {
+  const { Sidebar, SidebarTrigger } = loadComponentTs("layout/Sidebar.tsx", {
     react: { useSyncExternalStore: () => desktop },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "next/link": "a",
@@ -24,10 +24,12 @@ function renderNavigation(desktop, pathname = "/profile", role = "admin") {
   });
   let dismissals = 0;
   const dialog = { close: () => dismissals++ };
-  const container = Sidebar({ ref: { current: dialog } });
+  const ref = { current: dialog };
+  const container = Sidebar({ ref });
+  const trigger = SidebarTrigger({ dialogRef: ref });
   const content = container.props.children;
   const tree = content.type(content.props);
-  return { container, tree, dialog, dismissals: () => dismissals };
+  return { container, trigger, tree, dialog, dismissals: () => dismissals };
 }
 
 test("the most specific visible destination alone marks the current page", () => {
@@ -77,6 +79,23 @@ test("only the active desktop link and an opening drawer reveal the current page
   currentTarget.open = true;
   mobile.container.props.onToggle({ currentTarget });
   assert.deepEqual(scrolls, [{ block: "nearest" }, { block: "nearest" }]);
+});
+
+test("the navigation trigger keeps its visible Menu text in the accessible name at every mobile width", () => {
+  const calls = [];
+  const { container, trigger, dialog } = renderNavigation(false);
+  dialog.showModal = () => calls.push("open");
+  assert.equal(trigger.props["aria-controls"], container.props.id);
+  assert.equal(trigger.props["aria-haspopup"], container.type);
+  const labels = descendants(trigger, "span");
+  const menu = labels.find(span => span.props.children === "Menu");
+  const name = trigger.props["aria-label"] ?? labels.map(span => span.props.children).join("");
+  assert.equal(name.toLowerCase(), "open navigation menu");
+  const classes = menu.props.className.split(/\s+/);
+  assert.ok(classes.includes("sr-only"));
+  assert.ok(classes.includes("sm:not-sr-only"));
+  trigger.props.onClick({ currentTarget: { focus: () => calls.push("focus") } });
+  assert.deepEqual(calls, ["focus", "open"]);
 });
 
 test("mobile navigation starts closed and only backdrop clicks dismiss the container", () => {

@@ -18,6 +18,7 @@ import {
 } from "@/lib/navigation";
 import {
   LayoutDashboard,
+  Menu,
   Tickets,
   Users,
   BookOpen,
@@ -84,6 +85,27 @@ function subscribeToDesktop(onChange: () => void) {
   return () => query.removeEventListener("change", onChange);
 }
 
+const navigationId = "app-navigation";
+
+export function SidebarTrigger({ dialogRef }: { dialogRef: RefObject<HTMLDialogElement | null> }) {
+  return (
+    <button
+      type="button"
+      aria-controls={navigationId}
+      aria-haspopup="dialog"
+      onClick={(event) => {
+        event.currentTarget.focus();
+        dialogRef.current?.showModal();
+      }}
+      className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-linen-400 bg-white px-3 text-ink-600 shadow-sm transition-colors hover:bg-linen-200 focus:outline-none focus:ring-2 focus:ring-clay-400 focus:ring-offset-2"
+    >
+      <Menu className="h-5 w-5" aria-hidden="true" />
+      <span className="sr-only">Open navigation </span>
+      <span className="sr-only text-sm font-semibold sm:not-sr-only">Menu</span>
+    </button>
+  );
+}
+
 export function Sidebar({ ref }: { ref: RefObject<HTMLDialogElement | null> }) {
   const pathname = usePathname();
   const desktop = useSyncExternalStore(
@@ -95,7 +117,7 @@ export function Sidebar({ ref }: { ref: RefObject<HTMLDialogElement | null> }) {
   if (desktop) {
     return (
       <aside
-        id="app-navigation"
+        id={navigationId}
         aria-label="Application navigation"
         className="fixed inset-y-0 left-0 z-50 w-[var(--app-sidebar-width)]"
       >
@@ -108,7 +130,7 @@ export function Sidebar({ ref }: { ref: RefObject<HTMLDialogElement | null> }) {
     <dialog
       key={pathname}
       ref={ref}
-      id="app-navigation"
+      id={navigationId}
       aria-label="Application navigation"
       className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-72 max-w-[calc(100%-2.75rem)] border-0 bg-transparent p-0 shadow-2xl backdrop:bg-[#010D1B]/70 backdrop:backdrop-blur-sm"
       onToggle={({ currentTarget }) => {

@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu } from "lucide-react";
 import { AppExperience } from "@/components/layout/AppExperience";
 import { Footer } from "@/components/layout/Footer";
 import { LoginLink } from "@/components/layout/LoginLink";
-import { Sidebar } from "@/components/layout/Sidebar";
+import { Sidebar, SidebarTrigger } from "@/components/layout/Sidebar";
 import { TicketyLogo } from "@/components/layout/TicketyLogo";
 import { api, APIError, queryClient } from "@/lib/api";
 import { getCurrentNavigationItem } from "@/lib/navigation";
@@ -143,20 +142,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {authContext?.auth_kind === "demo_fallback" && (
                 <LoginLink className="whitespace-nowrap max-[360px]:px-2 max-[360px]:[&_svg]:hidden border-linen-400 bg-white text-ink-700 shadow-sm hover:bg-linen-200" />
               )}
-              <button
-                type="button"
-                aria-label="Open navigation"
-                aria-controls="app-navigation"
-                aria-haspopup="dialog"
-                onClick={(event) => {
-                  event.currentTarget.focus();
-                  navigationRef.current?.showModal();
-                }}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-linen-400 bg-white px-3 text-ink-600 shadow-sm transition-colors hover:bg-linen-200 focus:outline-none focus:ring-2 focus:ring-clay-400 focus:ring-offset-2"
-              >
-                <Menu className="h-5 w-5" aria-hidden="true" />
-                <span className="hidden text-sm font-semibold sm:inline">Menu</span>
-              </button>
+              <SidebarTrigger dialogRef={navigationRef} />
             </div>
           </header>
 
