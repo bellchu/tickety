@@ -1452,7 +1452,7 @@ async def list_tickets(
     priority: Optional[str] = Query(default=None, max_length=100),
     assignee_id: Optional[str] = Query(default=None, max_length=255),
     category: Optional[str] = Query(default=None, max_length=100),
-    search: Optional[str] = Query(default=None, max_length=200),
+    search: Optional[str] = Query(default=None, max_length=255, pattern=r"^[^\x00]*$"),
     sort: str = Query(default="newest", pattern="^(newest|oldest|priority|queue|updated|complexity)$"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=1_000_000),
@@ -1475,32 +1475,32 @@ async def list_tickets(
         q = q.filter(TicketRecord.assignee_id == assignee_id)
     if category:
         q = q.filter(TicketRecord.category == category)
-    if search:
-        # Treat SQL wildcard characters as user text so searches remain
-        # predictable and cannot accidentally expand into an unbounded match.
-        escaped_search = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        if escaped_search:
-            pattern = f"%{escaped_search}%"
-            q = q.filter(or_(
-                TicketRecord.subject.ilike(pattern, escape="\\"),
-                TicketRecord.description.ilike(pattern, escape="\\"),
-                TicketRecord.reporter.ilike(pattern, escape="\\"),
-                TicketRecord.external_requester_name.ilike(pattern, escape="\\"),
-                TicketRecord.external_requester_email.ilike(pattern, escape="\\"),
-                TicketRecord.external_requester_title.ilike(pattern, escape="\\"),
-                TicketRecord.external_id.ilike(pattern, escape="\\"),
-                db.query(ExternalUserRecord.id).filter(
-                    ExternalUserRecord.binding_id == TicketRecord.binding_id,
-                    ExternalUserRecord.provider == TicketRecord.external_source,
-                    ExternalUserRecord.external_id == TicketRecord.external_requester_id,
-                    ExternalUserRecord.user_type == "requester",
-                    or_(
-                        ExternalUserRecord.name.ilike(pattern, escape="\\"),
-                        ExternalUserRecord.email.ilike(pattern, escape="\\"),
-                        ExternalUserRecord.title.ilike(pattern, escape="\\"),
-                    ),
-                ).exists(),
-            ))
+    term = (search or "").strip()
+    if term:
+        exact_id = TicketRecord.id == term
+        escaped_search = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped_search}%"
+        q = q.filter(or_(
+            exact_id,
+            TicketRecord.subject.ilike(pattern, escape="\\"),
+            TicketRecord.description.ilike(pattern, escape="\\"),
+            TicketRecord.reporter.ilike(pattern, escape="\\"),
+            TicketRecord.external_requester_name.ilike(pattern, escape="\\"),
+            TicketRecord.external_requester_email.ilike(pattern, escape="\\"),
+            TicketRecord.external_requester_title.ilike(pattern, escape="\\"),
+            TicketRecord.external_id.ilike(pattern, escape="\\"),
+            db.query(ExternalUserRecord.id).filter(
+                ExternalUserRecord.binding_id == TicketRecord.binding_id,
+                ExternalUserRecord.provider == TicketRecord.external_source,
+                ExternalUserRecord.external_id == TicketRecord.external_requester_id,
+                ExternalUserRecord.user_type == "requester",
+                or_(
+                    ExternalUserRecord.name.ilike(pattern, escape="\\"),
+                    ExternalUserRecord.email.ilike(pattern, escape="\\"),
+                    ExternalUserRecord.title.ilike(pattern, escape="\\"),
+                ),
+            ).exists(),
+        )).order_by(case((exact_id, 0), else_=1))
     source_created_at = func.coalesce(
         TicketRecord.external_created_at,
         TicketRecord.created_at,

@@ -456,6 +456,41 @@ class TicketListApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"], "related_tickets_unavailable")
         self.assertNotIn("provider secret", response.text)
 
+    def test_exact_id_precedes_text_hits_without_bypassing_filters_or_pagination(self):
+        with self.session_factory() as db:
+            db.query(TicketRecord).filter(TicketRecord.id != "ticket-001").update(
+                {TicketRecord.description: "See ticket-001"}
+            )
+            db.commit()
+
+        params = {"search": "  ticket-001  ", "sort": "updated", "limit": 25}
+        first = self.client.get("/tickets", params=params)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()[0]["id"], "ticket-001")
+        self.assertEqual(first.headers["x-has-more"], "true")
+        pages = [first.json()]
+        for offset in (25, 50, 75, 100):
+            pages.append(self.client.get("/tickets", params={**params, "offset": offset}).json())
+        ids = [ticket["id"] for page in pages for ticket in page]
+        self.assertEqual(len(ids), 105)
+        self.assertEqual(len(set(ids)), 105)
+        scoped = self.client.get("/tickets", params={**params, "assignee_id": "agent-a"})
+        self.assertTrue(scoped.json())
+        self.assertTrue(all(item["assignee_id"] == "agent-a" for item in scoped.json()))
+
+    def test_ticket_search_accepts_complete_ids_up_to_the_time_entry_limit(self):
+        ticket_id = "𠮷" * 250 + "_%&+#"
+        with self.session_factory() as db:
+            db.add_all([
+                TicketRecord(id=ticket_id, subject="Identical"),
+                TicketRecord(id=ticket_id.replace("_%", "AB"), subject="Identical"),
+            ])
+            db.commit()
+        result = self.client.get("/tickets", params={"search": ticket_id})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual([ticket["id"] for ticket in result.json()], [ticket_id])
+        self.assertEqual(self.client.get("/tickets", params={"search": ticket_id + "a"}).status_code, 422)
+
     def test_searches_text_and_identifiers_with_literal_wildcards(self):
         description_match = self.client.get(
             "/tickets", params={"search": "replication lag"}

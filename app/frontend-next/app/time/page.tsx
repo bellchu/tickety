@@ -245,6 +245,7 @@ export default function TimePage() {
         )}
       </section>
       {formOpen && author && <LogTimeDialog
+        initialTicketId={ticketFilter}
         onClose={closeForm}
         onSubmit={createMutation.mutate}
         pending={createMutation.isPending}
@@ -294,6 +295,7 @@ function Metric({ label, value, detail, icon, loading }: MetricProps) {
 }
 
 interface LogTimeDialogProps {
+  initialTicketId: string;
   review: React.ReactNode;
   onClose: () => void;
   onSubmit: (entry: TimeEntryInput) => void;
@@ -301,16 +303,16 @@ interface LogTimeDialogProps {
   error: Error | null;
 }
 
-function LogTimeDialog({ review, onClose, onSubmit, pending, error }: LogTimeDialogProps) {
-  const [ticketId, setTicketId] = useState("");
-  const [ticketSearch, setTicketSearch] = useState("");
+function LogTimeDialog({ initialTicketId, review, onClose, onSubmit, pending, error }: LogTimeDialogProps) {
+  const [ticketId, setTicketId] = useState(initialTicketId);
+  const [ticketSearch, setTicketSearch] = useState(initialTicketId);
   const [description, setDescription] = useState("");
   const [hours, setHours] = useState("");
   const [minutes, setMinutes] = useState("");
   const noteErrorId = useId();
   const durationId = useId();
   const [appliedSearch] = useDebounce(ticketSearch.trim(), 300);
-  const search = ticketSearchState(ticketSearch, appliedSearch);
+  const search = ticketSearchState(ticketSearch, appliedSearch, 255);
   const ticketQuery = useQuery({
     queryKey: ["tickets", "time-log-search", appliedSearch],
     queryFn: ({ signal }) => api.getTicketsPage({
@@ -350,7 +352,7 @@ function LogTimeDialog({ review, onClose, onSubmit, pending, error }: LogTimeDia
           label="Find ticket"
           showLabel
           clearLabel="Clear ticket search"
-          placeholder="Subject or requester"
+          placeholder="ID, subject or requester"
           value={ticketSearch}
           error={search.error}
           onChange={value => { setTicketId(""); setTicketSearch(value); }}
@@ -371,6 +373,7 @@ function LogTimeDialog({ review, onClose, onSubmit, pending, error }: LogTimeDia
           <p role="status" className="mt-1 text-xs text-ink-500 empty:mt-0 [overflow-wrap:anywhere]">
             {searching || waitingForTickets ? prompt
               : ticket ? ""
+              : ticketId && page ? "The selected ticket is unavailable. Search for another ticket."
               : page?.hasMore ? "Showing the first 25 matches."
               : page ? `${tickets.length} ${tickets.length === 1 ? "ticket" : "tickets"} found` : ""}
           </p>
@@ -403,7 +406,10 @@ function LogTimeDialog({ review, onClose, onSubmit, pending, error }: LogTimeDia
         </div>
         <div id={durationId} className="rounded-lg bg-linen-200 px-3 py-2 text-sm text-ink-600 [overflow-wrap:anywhere]" aria-live="polite" aria-atomic="true">
           {durationError ? <span className="font-medium text-semantic-danger">{durationError}</span>
-            : ticket && totalMinutes ? <><strong className="text-ink-700">{formatDuration(totalMinutes)}</strong> on <bdi>{ticket.id}</bdi> · <bdi>{ticket.subject}</bdi></>
+            : ticket ? <>
+              {totalMinutes ? <><strong className="text-ink-700">{formatDuration(totalMinutes)}</strong> on </> : "Selected "}
+              <bdi>{ticket.id}</bdi> · <bdi>{ticket.subject}</bdi>
+            </>
             : <>Total duration: <strong className="text-ink-700">{totalMinutes ? formatDuration(totalMinutes) : "Not set"}</strong></>}
         </div>
       </fieldset>
