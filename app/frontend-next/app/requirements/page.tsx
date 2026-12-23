@@ -20,11 +20,12 @@ import { RequirementHistoryPanel } from "@/components/requirements/RequirementHi
 import { CrossReviewPanel } from "@/components/requirements/CrossReviewPanel";
 import { SourceExplorer } from "@/components/requirements/SourceExplorer";
 import { SourceIntakeForm } from "@/components/requirements/SourceIntakeForm";
-import { Field, inputStyle, panelStyle, kinds, priorities } from "@/components/requirements/fields";
+import { Field, controlScrollMargins, inputStyle, keepControlInView, panelStyle, kinds, priorities } from "@/components/requirements/fields";
 import { SignOffDecisions } from "@/components/requirements/SignOffDecisions";
 import { DecisionLog } from "@/components/requirements/DecisionLog";
 import { AIRequirementReview } from "@/components/requirements/AIRequirementReview";
 import { AcceptanceCriteriaEditor } from "@/components/requirements/AcceptanceCriteriaEditor";
+import { RequirementForm, useRequirementFormNavigation } from "@/components/requirements/RequirementForm";
 import { RequirementCard } from "@/components/requirements/RequirementCard";
 import { requirementRequestTypeLabels, type SourceReviewFilter, filterSources, orderRequirements, type RequirementOrder, reviewUnavailableReason, sourceRequirementCounts, blockedRequirementIds, filterRequirements, workspaceFocus, type RequirementFilter } from "@/lib/requirement-workspace";
 import { api, APIError } from "@/lib/api";
@@ -152,10 +153,10 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const [draftAssumptions, setDraftAssumptions] = useState<string[]>(restored?.assumptions || []);
   const [draft, setDraft] = useState<RequirementDraft>(restored?.draft || { ...blankDraft });
   const [criteria, setCriteria] = useState<string[]>(restored?.criteria || []);
+  const draftSource = useRef<HTMLSelectElement>(null);
   const evidenceBounds = useMemo(() => requirementTextBounds(draft.evidence_quote, 4000), [draft.evidence_quote]);
   const parsedCriteria = useMemo(() => parseRequirementCriteria(criteria), [criteria]);
   const [draftBaseline, setDraftBaseline] = useState(restored?.baseline || "");
-  const [transition, setTransition] = useState<(() => void) | null>(null);
   const [editing, setEditing] = useState<BusinessRequirement | undefined>(restored?.editing);
   const [showForm, setShowForm] = useState(restored?.showForm || false);
   const [operationPending, setPending] = useState("");
@@ -199,6 +200,8 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   }
   const dirty = showForm && JSON.stringify([draft, criteria]) !== draftBaseline;
   const unsaved = dirty || Boolean(reviewing && reviewNote.trim());
+  const { switchEditor, cancelEditor, titleRef, newButtonRef, confirming, keepEditing, discard } =
+    useRequirementFormNavigation(unsaved, Boolean(pending), () => setNotice(""));
   useEffect(() => {
     rememberRequirementEditor(editorClient, userId, id, unsaved ? {
       draft, criteria, baseline: draftBaseline, assumptions: draftAssumptions,
@@ -211,12 +214,6 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     setDecisionsOpen(true);
   }
 
-  function switchEditor(action: () => void) {
-    if (pending) return;
-    const apply = () => { setNotice(""); action(); };
-    if (unsaved) setTransition(() => apply);
-    else apply();
-  }
   function signOff(row: BusinessRequirement) {
     switchEditor(() => { setReviewing(row); setShowForm(false); setReviewNote(""); });
   }
@@ -326,7 +323,16 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
 
   return <PageFrame width="wide">
     {header}
-    <ConfirmDialog open={Boolean(transition)} onOpenChange={open => { if (!open) setTransition(null); }} title="Discard unsaved changes?" description="Your current requirement edits or sign-off note have not been saved. Keep editing, or discard them to continue." cancelLabel="Keep editing" confirmLabel="Discard and continue" destructive onConfirm={() => { const action = transition; setTransition(null); action?.(); }} />
+    <ConfirmDialog
+      open={confirming}
+      onOpenChange={open => { if (!open) keepEditing(); }}
+      title="Discard unsaved changes?"
+      description="Your current requirement edits or sign-off note have not been saved. Keep editing, or discard them to continue."
+      cancelLabel="Keep editing"
+      confirmLabel="Discard and continue"
+      destructive
+      onConfirm={discard}
+    />
     <section className="flex flex-col gap-5 rounded-xl border border-clay-300/40 bg-gradient-to-r from-[#06243A] to-[#103E50] p-5 text-white sm:flex-row sm:items-center sm:justify-between" aria-label="Suggested focus">
       <div className="max-w-2xl"><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-200">Worth your attention</p><h2 className="mt-2 text-lg font-medium">{focus.title}</h2><p className="mt-2 text-sm leading-6 text-slate-200">{focus.reason}</p></div>
       <Button className="shrink-0" variant="secondary" trailingIcon={<ArrowUpRight size={15} />} disabled={Boolean(pending) || (focus.action === "export" && !canDeliverSnapshot)} onClick={followFocus}>{focus.label}</Button>
@@ -334,15 +340,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     <DecisionLog decisionRequest={decisionRequest} onFindRequirements={requirementId => { setFilter("all"); setSourceFilter(""); setSearch(detail.requirements.find(item => item.id === requirementId)?.reference || ""); }} pending={Boolean(pending)} onPendingChange={setDecisionPending} scope={decisionScope} onScopeChange={setDecisionScope} workspaceId={id} userId={userId} requirements={detail.requirements} decisions={detail.decisions || []} open={decisionsOpen} onToggle={() => setDecisionsOpen(!decisionsOpen)} seed={questionSeed} onSeedUsed={() => setQuestionSeed(null)} onSaved={refreshSavedWorkspace} />
     <ErrorMessage error={error} />{notice && <p role="status" className="text-sm text-moss-700">{notice}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
-      <aside
-        className="min-w-0 space-y-4 [&_:is(input,select,textarea,button,a)]:scroll-my-4 [&_:is(input,select,textarea,button,a)]:scroll-mt-24 lg:[&_:is(input,select,textarea,button,a)]:scroll-mt-8"
-        aria-label="Business context"
-        onFocus={event => {
-          if (event.target.matches(":is(input,select,textarea,button,a,pre):focus-visible")) {
-            event.target.scrollIntoView({ block: "nearest" });
-          }
-        }}
-      >
+      <aside className={`min-w-0 space-y-4 ${controlScrollMargins}`} aria-label="Business context" onFocus={keepControlInView}>
         <SourceIntakeForm
           workspaceId={id}
           userId={userId}
@@ -398,7 +396,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
         {canAI && <p className="text-xs leading-5 text-ink-400">AI uses your configured provider and the material you select. Suggestions need your review; they never sign off requirements.</p>}
       </aside>
       <section id="requirement-list" tabIndex={-1} className="min-w-0 space-y-5 scroll-mt-6" aria-label="Requirements and decisions">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-ink-700">Requirements & decisions</h2><p className="mt-1 text-xs text-ink-400">{questions ? `${questions} items need clarification` : "Keep the evidence, decision and delivery story together"}</p></div><Button leadingIcon={<Plus size={15} />} disabled={!detail.sources.length || Boolean(pending)} onClick={() => switchEditor(() => edit())}>New requirement</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-ink-700">Requirements & decisions</h2><p className="mt-1 text-xs text-ink-400">{questions ? `${questions} items need clarification` : "Keep the evidence, decision and delivery story together"}</p></div><Button ref={newButtonRef} leadingIcon={<Plus size={15} />} disabled={!detail.sources.length || Boolean(pending)} onClick={() => switchEditor(() => edit())}>New requirement</Button></div>
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap"><label className="min-w-48 flex-1"><span className="sr-only">Search requirements</span><input className={inputStyle} type="search" placeholder="Find a requirement, evidence or acceptance criterion…" value={search} onChange={event => setSearch(event.target.value)} /></label><label><span className="sr-only">Show requirements</span><select className={inputStyle} value={filter} onChange={event => setFilter(event.target.value as RequirementFilter)}><option value="all">All work</option><option value="questions">Open questions</option><option value="review">Ready for review</option><option value="agreed">Agreed · needs a story</option><option value="delivery">Delivery ready</option><option value="deferred">Not this time</option></select></label><label><span className="sr-only">Filter requirements by source</span><select className={inputStyle} value={sourceFilter} onChange={event => setSourceFilter(event.target.value)}><option value="">All sources</option>{detail.sources.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><label><span className="sr-only">Order requirements</span><select className={inputStyle} value={order} onChange={event => setOrder(event.target.value as RequirementOrder)}><option value="recorded">Recorded order</option><option value="priority">Business priority</option></select></label></div>
         {filter === "agreed" && <p className="text-xs text-ink-500">These requirements are signed off and have no blocking business questions. Prepare their user stories for delivery-team review.</p>}
         {sourceFilter && <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-ink-500"><span>{visibleItems.length} matching requirements from {sourceNames.get(sourceFilter) || "the selected source"}.</span><Button size="sm" variant="ghost" onClick={() => setSourceFilter("")}>Show all sources</Button></div>}
@@ -420,9 +418,21 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
       onReanalyze={() => assistanceItem && run(`reanalyze-${assistanceItem.id}`, async () => { const mode = assistance.result.mode; const result = await api.assistRequirement(id, assistanceItem, mode); setAssistance({ item: assistanceItem, result }); }, undefined, false)}
       onRefine={() => switchEditor(() => { const { item, result } = assistance; edit(item); setDraft({ source_id: item.source_id, title: item.title, evidence_quote: item.evidence_quote, priority: item.priority, actor: result.suggestions.actor || item.actor, action: result.suggestions.action || item.action, benefit: result.suggestions.benefit || item.benefit, acceptance_criteria: result.suggestions.acceptance_criteria || item.acceptance_criteria }); setCriteria(result.suggestions.acceptance_criteria || item.acceptance_criteria); setDraftAssumptions(result.suggestions.assumptions || []); setAssistance(null); })}
     />}
-      {reviewing && <form className={panelStyle} aria-busy={pending === reviewing.id} onSubmit={event => { event.preventDefault(); if (reviewIssue) return; void run(reviewing.id, () => api.validateBusinessRequirement(id, reviewing, { reviewer_role: reviewerRole, validation_note: reviewNote }), () => { rememberRequirementEditor(editorClient, userId, id, null); setReviewing(null); }); }}>
-        <fieldset disabled={pending === reviewing.id} className="space-y-4">
-        <h2 className="font-semibold">Sign off {reviewing.reference}: {reviewing.title}</h2>
+      {reviewing && <RequirementForm
+        title={`Sign off ${reviewing.reference}: ${reviewing.title}`}
+        titleRef={titleRef}
+        saving={pending === reviewing.id}
+        onSubmit={() => {
+          if (reviewIssue) return;
+          void run(reviewing.id, () => api.validateBusinessRequirement(id, reviewing, {
+            reviewer_role: reviewerRole,
+            validation_note: reviewNote,
+          }), () => {
+            rememberRequirementEditor(editorClient, userId, id, null);
+            setReviewing(null);
+          });
+        }}
+      >
         <p className="text-sm text-ink-500">Confirm that the requirement reflects the source, the expected outcome is agreed, and the acceptance criteria can be tested. Your signed-in account is recorded.</p>
         <section className="space-y-3 rounded-lg border border-linen-400 bg-linen-50 p-4" aria-label="Requirement being signed off">
           <p className="text-xs text-ink-500">Reviewing revision {reviewing.revision} · {priorities[reviewing.priority]}</p>
@@ -436,12 +446,14 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
         {reviewIssue && <div role="alert" className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800"><p>{reviewIssue}</p>{currentReview && currentReview.revision !== reviewing.revision && <Button variant="secondary" size="sm" disabled={Boolean(pending)} onClick={() => setReviewing(currentReview)}>Review current version</Button>}</div>}
         <Field label="Review capacity"><select className={inputStyle} value={reviewerRole} onChange={event => setReviewerRole(event.target.value)}>{["Product Owner", "Business Stakeholder", "Technical Business Analyst", "DTL"].map(role => <option key={role}>{role}</option>)}</select></Field>
         <Field label="Sign-off note"><RequirementTextarea required minLength={10} maxLength={4000} className={inputStyle} value={reviewNote} onChange={event => setReviewNote(event.target.value)} placeholder="What was confirmed, and with whom?" /></Field>
-        <div className="flex gap-2"><Button type="submit" pending={pending === reviewing.id} disabled={Boolean(pending) || Boolean(reviewIssue)}>Sign off requirement</Button><Button variant="ghost" disabled={Boolean(pending)} onClick={() => switchEditor(() => setReviewing(null))}>Cancel</Button></div>
-        </fieldset>
-      </form>}
-      {showForm && <form className={panelStyle} aria-busy={pending === "requirement"} onSubmit={event => { event.preventDefault(); void saveDraft(); }}>
-        <fieldset disabled={pending === "requirement"} className="space-y-4">
-        <h2 className="text-lg font-semibold">{editing ? "Edit requirement" : "Gather a requirement"}</h2>
+        <div className="flex flex-wrap gap-2"><Button type="submit" pending={pending === reviewing.id} disabled={Boolean(pending) || Boolean(reviewIssue)}>Sign off requirement</Button><Button variant="ghost" disabled={Boolean(pending)} onClick={() => cancelEditor(() => setReviewing(null))}>Cancel</Button></div>
+      </RequirementForm>}
+      {showForm && <RequirementForm
+        title={editing ? "Edit requirement" : "Gather a requirement"}
+        titleRef={titleRef}
+        saving={pending === "requirement"}
+        onSubmit={() => void saveDraft()}
+      >
         {dirty && <p role="status" className="text-xs text-amber-800">Unsaved changes · Kept in this tab while you browse. Save before refreshing or closing.</p>}
         {draftAssumptions.length > 0 && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800"><strong>Resolve these assumptions while reviewing</strong><ul className="list-disc pl-5">{draftAssumptions.map((item, index) => <li key={index}>{item}<Button size="sm" variant="ghost" onClick={() => trackQuestion(item, editing?.id || null)}>Track assumption</Button></li>)}</ul></div>}
         {editing && editOutdated && <div role="alert" className="space-y-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
@@ -449,19 +461,44 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           {currentEdit && <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => setHistoryItem(editing.id)}>Compare change history</Button><Button size="sm" variant="secondary" disabled={Boolean(pending)} onClick={() => switchEditor(() => edit(currentEdit))}>Load latest saved version</Button></div>}
         </div>}
         {editing?.status === "validated" && <p className="text-sm text-amber-700">Saving changes resets validation and removes the existing user story. Review the updated requirement again.</p>}
-        <Field label="Evidence source"><select required value={draft.source_id} onChange={event => setDraft({ ...draft, source_id: event.target.value, evidence_quote: "" })} className={inputStyle}>{detail.sources.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></Field>
-        <ErrorMessage error={source.error} />{source.isError && <Button type="button" size="sm" variant="secondary" pending={source.isFetching} disabled={Boolean(pending) || source.isFetching} onClick={() => source.refetch()}>Retry loading source</Button>}{source.isPending && <p role="status">Loading source…</p>}
-        {source.data?.content && <details className="rounded-lg bg-linen-100 p-3" open><summary className="cursor-pointer text-sm font-medium">Read source and copy an exact excerpt</summary><pre className="mt-3 max-h-52 overflow-auto whitespace-pre-wrap break-words font-sans text-sm leading-6 text-ink-500">{source.data.content}</pre></details>}
-        <p className="text-xs text-ink-500">Evidence: {evidenceBounds.length.toLocaleString()} / 4,000 characters. Use at least 10 characters from the original source.</p>
-        <Field label="Exact evidence excerpt"><textarea required aria-invalid={Boolean(draft.evidence_quote) && !evidenceBounds.valid} rows={3} className={inputStyle} value={draft.evidence_quote} onChange={event => setDraft({ ...draft, evidence_quote: event.target.value })} /></Field>
+        <Field label="Evidence source">
+          <select
+            ref={draftSource}
+            required
+            value={draft.source_id}
+            onChange={event => setDraft({ ...draft, source_id: event.target.value, evidence_quote: "" })}
+            className={inputStyle}
+          >
+            {detail.sources.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+        </Field>
+        {source.isFetching && !source.data && <p role="status">Loading source…</p>}
+        {source.isError && !source.isFetching && <>
+          <ErrorMessage error={source.error} />
+          <Button size="sm" variant="secondary" disabled={Boolean(pending)} onClick={() => {
+            draftSource.current?.focus({ preventScroll: true });
+            draftSource.current?.scrollIntoView({ block: "start" });
+            void source.refetch();
+          }}>Retry loading source</Button>
+        </>}
+        {source.data?.content && <details className="rounded-lg bg-linen-100 p-3" open>
+          <summary className="cursor-pointer text-sm font-medium">Read source and copy an exact excerpt</summary>
+          <pre
+            role="region"
+            aria-label="Original evidence text"
+            tabIndex={0}
+            className="mt-3 max-h-[min(13rem,55dvh)] scroll-mt-20 scroll-mb-4 overflow-auto whitespace-pre-wrap break-words rounded font-sans text-sm leading-6 text-ink-500 lg:scroll-mt-5"
+          >{source.data.content}</pre>
+        </details>}
+        <p id="draft-evidence-help" className="text-xs text-ink-500">Evidence: {evidenceBounds.length.toLocaleString()} / 4,000 characters. Use at least 10 characters from the original source.</p>
+        <Field label="Exact evidence excerpt"><textarea required aria-describedby="draft-evidence-help" aria-invalid={Boolean(draft.evidence_quote) && !evidenceBounds.valid} rows={3} className={inputStyle} value={draft.evidence_quote} onChange={event => setDraft({ ...draft, evidence_quote: event.target.value })} /></Field>
         <Field label="Requirement title"><RequirementInput required maxLength={200} className={inputStyle} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} /></Field>
         <div className="grid gap-4 md:grid-cols-2"><Field label="As a… (stakeholder or user role)"><RequirementInput maxLength={200} className={inputStyle} value={draft.actor} onChange={event => setDraft({ ...draft, actor: event.target.value })} placeholder="finance analyst" /></Field><Field label="Priority"><select className={inputStyle} value={draft.priority} onChange={event => setDraft({ ...draft, priority: event.target.value as RequirementPriority })}>{Object.entries(priorities).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field></div>
         <Field label="I want to… (required capability)"><RequirementTextarea maxLength={4000} className={inputStyle} value={draft.action} onChange={event => setDraft({ ...draft, action: event.target.value })} /></Field>
         <Field label="So that… (business outcome)"><RequirementTextarea maxLength={4000} className={inputStyle} value={draft.benefit} onChange={event => setDraft({ ...draft, benefit: event.target.value })} /></Field>
         <AcceptanceCriteriaEditor invalidIndex={parsedCriteria.invalidIndex} criteria={criteria} issue={parsedCriteria.issue} count={parsedCriteria.criteria.length} onChange={setCriteria} />
-        <div className="flex gap-2"><Button type="submit" pending={pending === "requirement"} disabled={Boolean(pending) || editOutdated || source.isError || !evidenceBounds.valid || Boolean(parsedCriteria.issue)}>Save draft</Button><Button variant="ghost" disabled={Boolean(pending)} onClick={() => switchEditor(() => setShowForm(false))}>Cancel</Button></div>
-        </fieldset>
-      </form>}
+        <div className="flex gap-2"><Button type="submit" pending={pending === "requirement"} disabled={Boolean(pending) || editOutdated || source.isError || !evidenceBounds.valid || Boolean(parsedCriteria.issue)}>Save draft</Button><Button variant="ghost" disabled={Boolean(pending)} onClick={() => cancelEditor(() => setShowForm(false))}>Cancel</Button></div>
+      </RequirementForm>}
 
         {visibleItems.length === 0 && <div className={`${panelStyle} py-10 text-center`}><FileText className="mx-auto text-ink-300" /><h3 className="mt-3 font-semibold">{detail.requirements.length ? "No requirements match this view" : "Give the business need a clear shape"}</h3><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-ink-500">{detail.requirements.length ? "Try a different search or show all work." : "Explore your material, capture an outcome, or start with a question. Your evidence and decisions will stay connected here."}</p>{detail.requirements.length > 0 && <Button className="mt-4" variant="secondary" onClick={() => { setSearch(""); setFilter("all"); setSourceFilter(""); }}>Show all requirements</Button>}</div>}
         {search.trim() && <p role="status" className="text-xs text-ink-500">{visibleItems.length} matching requirements · Searches include evidence, acceptance criteria and user stories.</p>}
