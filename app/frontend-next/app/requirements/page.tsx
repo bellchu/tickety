@@ -25,7 +25,7 @@ import { SourceIntakeForm } from "@/components/requirements/SourceIntakeForm";
 import { Field, controlScrollMargins, inputStyle, keepControlInView, panelStyle, priorities } from "@/components/requirements/fields";
 import { SignOffDecisions } from "@/components/requirements/SignOffDecisions";
 import { DecisionLog } from "@/components/requirements/DecisionLog";
-import { AIRequirementReview } from "@/components/requirements/AIRequirementReview";
+import { AIRequirementReview, useRequirementReview } from "@/components/requirements/AIRequirementReview";
 import { AcceptanceCriteriaEditor } from "@/components/requirements/AcceptanceCriteriaEditor";
 import { EvidenceFilters, allEvidence, RequirementFilters, allRequirements, focusFilter } from "@/components/requirements/RequirementFilters";
 import { RequirementForm, useRequirementFormNavigation } from "@/components/requirements/RequirementForm";
@@ -165,13 +165,14 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const [operationPending, setPending] = useState("");
   const [decisionPending, setDecisionPending] = useState(false);
   const gathering = useEvidenceExploration(id);
-  const pending = operationPending || gathering.pending || (decisionPending ? "decision" : "");
+  const analysis = useRequirementReview(id, () => query.refetch({ throwOnError: false }));
+  const assistance = analysis.review;
+  const pending = operationPending || gathering.pending || analysis.pending || (decisionPending ? "decision" : "");
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState(restored ? "Unsaved work restored in this tab. Review it before saving." : "");
   const [reviewing, setReviewing] = useState<BusinessRequirement | null>(restored?.reviewing || null);
   const [reviewerRole, setReviewerRole] = useState(restored?.reviewerRole || "Product Owner");
   const [reviewNote, setReviewNote] = useState(restored?.reviewNote || "");
-  const [assistance, setAssistance] = useState<{ item: BusinessRequirement; result: RequirementAssistance } | null>(null);
   const source = useQuery(requirementSourceQuery(userId, id, draft.source_id, api.getRequirementSource, showForm));
   const evidence = useQuery(requirementSourceQuery(userId, id, sourceViewing, api.getRequirementSource));
   const detail = query.data;
@@ -268,6 +269,28 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     setNotice("");
     setError(null);
     void gathering.explore(sourceId, trigger, excerpt);
+  }
+
+  function analyze(item: BusinessRequirement, mode: RequirementAssistance["mode"], trigger?: HTMLButtonElement) {
+    if (pending || !canAI) return;
+    setNotice("");
+    setError(null);
+    void analysis.analyze(item, mode, trigger);
+  }
+
+  function refine(item: BusinessRequirement, { suggestions }: RequirementAssistance) {
+    switchEditor(() => {
+      edit(item);
+      const acceptance = suggestions.acceptance_criteria ?? item.acceptance_criteria;
+      setDraft({
+        source_id: item.source_id, title: item.title, evidence_quote: item.evidence_quote, priority: item.priority,
+        actor: suggestions.actor || item.actor, action: suggestions.action || item.action,
+        benefit: suggestions.benefit || item.benefit, acceptance_criteria: acceptance,
+      });
+      setCriteria(acceptance);
+      setDraftAssumptions(suggestions.assumptions ?? []);
+      analysis.close();
+    }, analysis.opener.current);
   }
 
   function captureFromSource(sourceId: string, excerpt = "") {
@@ -505,11 +528,15 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
         }, gathering.opener.current);
       }}
     />}
-    {assistance && <AIRequirementReview assistance={assistance} current={assistanceItem} busy={Boolean(pending)}
-      onDismiss={() => setAssistance(null)}
+    {assistance && <AIRequirementReview
+      assistance={assistance}
+      current={assistanceItem}
+      headingRef={analysis.headingRef}
+      busy={Boolean(pending)}
+      onDismiss={() => analysis.close(requirementSearch.current)}
       onQuestion={trackQuestion}
-      onReanalyze={() => assistanceItem && run(`reanalyze-${assistanceItem.id}`, async () => { const mode = assistance.result.mode; const result = await api.assistRequirement(id, assistanceItem, mode); setAssistance({ item: assistanceItem, result }); }, undefined, false)}
-      onRefine={() => switchEditor(() => { const { item, result } = assistance; edit(item); setDraft({ source_id: item.source_id, title: item.title, evidence_quote: item.evidence_quote, priority: item.priority, actor: result.suggestions.actor || item.actor, action: result.suggestions.action || item.action, benefit: result.suggestions.benefit || item.benefit, acceptance_criteria: result.suggestions.acceptance_criteria || item.acceptance_criteria }); setCriteria(result.suggestions.acceptance_criteria || item.acceptance_criteria); setDraftAssumptions(result.suggestions.assumptions || []); setAssistance(null); })}
+      onReanalyze={() => assistanceItem && analyze(assistanceItem, assistance.mode)}
+      onRefine={refine}
     />}
       {reviewing && <RequirementForm
         title={`Sign off ${reviewing.reference}: ${reviewing.title}`}
@@ -605,11 +632,11 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           onEvidence={() => jumpToSource(row.source_id, { quote: row.evidence_quote, reference: row.reference })}
           onEdit={() => switchEditor(() => edit(row))}
           onHistory={trigger => openHistory(row.id, trigger)}
-          onReview={() => run(`review-${row.id}`, async () => { setAssistance(null); setAssistance({ item: row, result: await api.assistRequirement(id, row, "review") }); }, undefined, false)}
+          onReview={trigger => analyze(row, "review", trigger)}
           onSignOff={() => signOff(row)}
           onCreateStory={() => run(row.id, () => api.createRequirementStory(id, row))}
           onCopyStory={() => canDeliverSnapshot && run(`copy-${row.id}`, () => navigator.clipboard.writeText(requirementStoryText(detail, row)), () => setNotice("Copied user story."), false)}
-          onRefine={() => run(`refine-${row.id}`, async () => { setAssistance(null); setAssistance({ item: row, result: await api.assistRequirement(id, row, "story") }); }, undefined, false)}
+          onRefine={trigger => analyze(row, "story", trigger)}
         />)}
         {visibleItems.length > 20 && <div className="flex flex-wrap items-center justify-between gap-3">
           <p role="status" className="text-xs text-ink-500">Showing {displayedItems.length} of {visibleItems.length} matching requirements. Search and filters cover all saved work.</p>

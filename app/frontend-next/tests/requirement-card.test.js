@@ -32,3 +32,16 @@ test('a retained story remains readable but cannot be copied while its snapshot 
   assert.ok(html.includes('<button disabled="">Copy story</button>'));
   assert.ok(render(item, true).includes('<button>Copy story</button>'));
 });
+
+test('AI actions identify their requirement and pass the exact opener to review navigation', () => {
+  const { descendants } = require('./helpers/react-tree');
+  const triggers = [];
+  const card = RequirementCard({
+    item, canAI: true, busy: false, onReview: button => triggers.push(button), onRefine: button => triggers.push(button),
+  });
+  const actions = descendants(card, 'div').flatMap(node => React.Children.toArray(node.props.children))
+    .filter(child => child.props?.['aria-label']?.endsWith(' · REQ-001'));
+  assert.deepEqual(actions.map(action => action.props['aria-label']), ['Get AI perspective · REQ-001', 'Explore another wording · REQ-001']);
+  actions.forEach(action => action.props.onClick({ currentTarget: action }));
+  assert.deepEqual(triggers, actions);
+});

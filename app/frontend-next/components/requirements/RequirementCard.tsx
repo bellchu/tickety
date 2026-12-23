@@ -23,11 +23,11 @@ export function RequirementCard({
   onEvidence: () => void;
   onEdit: () => void;
   onHistory: (trigger: HTMLButtonElement) => void;
-  onReview: () => void;
+  onReview: (trigger: HTMLButtonElement) => void;
   onSignOff: () => void;
   onCreateStory: () => void;
   onCopyStory: () => void;
-  onRefine: () => void;
+  onRefine: (trigger: HTMLButtonElement) => void;
 }) {
   const deferred = item.priority === "wont";
   const needsClarity = blocked || item.quality_issues.length > 0;
@@ -65,7 +65,7 @@ export function RequirementCard({
           <Button size="sm" variant="secondary" disabled={busy} onClick={onEdit}>Edit</Button>
           <Button size="sm" variant="ghost" onClick={event => onHistory(event.currentTarget)}>History</Button>
           <a href="#business-decisions" onClick={onDecisions} className="inline-flex items-center px-3 text-sm font-medium text-clay-700 underline underline-offset-2">Related decisions</a>
-          {canAI && <Button size="sm" variant="ghost" leadingIcon={<Sparkles size={14} />} pending={pending === `review-${item.id}`} disabled={busy} onClick={onReview}>Get AI perspective</Button>}
+          {canAI && <Button size="sm" variant="ghost" leadingIcon={<Sparkles size={14} />} pending={pending === `review-${item.id}`} disabled={busy} aria-label={`Get AI perspective · ${item.reference}`} onClick={event => onReview(event.currentTarget)}>Get AI perspective</Button>}
           {!deferred && (item.status === "draft" ? (
             <Button size="sm" leadingIcon={<CheckCircle2 size={14} />} disabled={busy || needsClarity} onClick={onSignOff}>Sign off</Button>
           ) : !item.story && (
@@ -83,7 +83,7 @@ export function RequirementCard({
         </details>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" disabled={busy || !canCopyStory} onClick={onCopyStory}>Copy story</Button>
-          {canAI && <Button size="sm" variant="ghost" leadingIcon={<Sparkles size={14} />} pending={pending === `refine-${item.id}`} disabled={busy} onClick={onRefine}>Explore another wording</Button>}
+          {canAI && <Button size="sm" variant="ghost" leadingIcon={<Sparkles size={14} />} pending={pending === `refine-${item.id}`} disabled={busy} aria-label={`Explore another wording · ${item.reference}`} onClick={event => onRefine(event.currentTarget)}>Explore another wording</Button>}
         </div>
       </details>}
     </article>
