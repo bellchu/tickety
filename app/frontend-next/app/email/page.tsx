@@ -1,18 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Mail,
-  Search,
-  UserRound,
-  Users,
-} from "lucide-react";
+import { Mail, UserRound, Users } from "lucide-react";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { EmailSendBar, useEmailDelivery } from "@/components/email/EmailDelivery";
 import { EmailDraftField } from "@/components/email/EmailDraftField";
 import { EmailStatus } from "@/components/email/EmailStatus";
+import { RecipientControls } from "@/components/email/RecipientControls";
 import { SelectedRecipient } from "@/components/email/SelectedRecipient";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 import { api } from "@/lib/api";
@@ -32,6 +28,7 @@ export default function EmailPage() {
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const emailAccess = authQuery.isSuccess && canUseEmail(authQuery.data);
   const [audience, setAudience] = useState<EmailAudience>("agents");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState(() => emailText("search", ""));
   const [directorySearch, setDirectorySearch] = useState("");
   const searchDirectory = useDebouncedCallback((search: string) => setDirectorySearch(search.trim()), 300);
@@ -105,7 +102,7 @@ export default function EmailPage() {
   }
 
   function focusRecipient(recipient?: EmailRecipient) {
-    const target = document.getElementById(recipient ? `remove-${recipient.id}` : "email-search");
+    const target = recipient ? document.getElementById(`remove-${recipient.id}`) : searchInput.current;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: recipient ? "nearest" : "center" });
   }
@@ -131,30 +128,14 @@ export default function EmailPage() {
       <EmailStatus auth={authQuery} status={statusQuery} allowed={emailAccess} online={delivery.online} pending={delivery.pending} />
 
       {emailAccess && <div className="grid gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <fieldset disabled={delivery.pending} className="min-w-0 overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm" aria-labelledby="email-recipient-heading">
-          <div className="border-b border-linen-400 p-4 sm:p-5">
-            <h2 id="email-recipient-heading" className="text-sm font-semibold text-ink-700">Choose recipients</h2>
-            <p className="mt-1 text-xs leading-5 text-ink-500">Select up to {MAX_RECIPIENTS} recipients from one audience per message.</p>
-            <div className="mt-4 grid grid-cols-2 gap-2" role="group" aria-label="Recipient audience">
-              <AudienceButton active={audience === "agents"} icon={Users} label="Agents" description="Tickety OPS Tower and synced agents" onClick={() => changeAudience("agents")} />
-              <AudienceButton active={audience === "users"} icon={UserRound} label="Users" description="Synced requesters" onClick={() => changeAudience("users")} />
-            </div>
-            <label className="relative mt-4 block">
-              <span className="sr-only">Search {audience}</span>
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-              <input
-                id="email-search"
-                className="input-base input-search scroll-mt-16"
-                type="search"
-                value={search.raw}
-                aria-invalid={search.error ? true : undefined}
-                aria-describedby={search.error ? "email-search-error" : undefined}
-                onChange={(event) => changeSearch(event.target.value)}
-                placeholder={`Search ${audience} by name, email, or title`}
-              />
-            </label>
-            <p id="email-search-error" role="status" className="mt-1.5 text-xs font-medium text-rust-600 empty:mt-0">{search.error}</p>
-          </div>
+        <fieldset disabled={delivery.pending} className="peer/recipients min-w-0 overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm" aria-labelledby="email-recipient-heading">
+          <RecipientControls
+            audience={audience}
+            onAudience={changeAudience}
+            search={search}
+            onSearch={changeSearch}
+            inputRef={searchInput}
+          />
 
           <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-linen-300 bg-linen-100 px-4 py-2 text-xs text-ink-500">
             <div role="status" className="leading-5 tabular-nums">
@@ -209,7 +190,7 @@ export default function EmailPage() {
         </fieldset>
 
         <form
-          className="rounded-2xl border border-linen-400 bg-linen-50 p-4 shadow-sm sm:p-5"
+          className="rounded-2xl border border-linen-400 bg-linen-50 p-4 shadow-sm peer-focus-within/recipients:[overflow-anchor:none] sm:p-5"
           onSubmit={(event) => {
             event.preventDefault();
             if (!canSend) return;
@@ -258,14 +239,5 @@ export default function EmailPage() {
         </form>
       </div>}
     </PageFrame>
-  );
-}
-
-function AudienceButton({ active, icon: Icon, label, description, onClick }: { active: boolean; icon: typeof Users; label: string; description: string; onClick: () => void }) {
-  return (
-    <button type="button" aria-pressed={active} onClick={onClick} className={cn("flex min-h-16 items-center gap-3 rounded-xl border px-3 text-left transition-colors", active ? "border-clay-400 bg-clay-50 text-clay-700" : "border-linen-400 bg-linen-50 text-ink-600 hover:bg-linen-100")}>
-      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span className="min-w-0"><span className="block text-sm font-semibold">{label}</span><span className="block text-[11px] text-ink-400">{description}</span></span>
-    </button>
   );
 }
