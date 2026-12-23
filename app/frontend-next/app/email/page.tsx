@@ -1,19 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
 import { useQuery } from "@tanstack/react-query";
 import {
   Mail,
   Search,
-  ShieldCheck,
   UserRound,
   Users,
 } from "lucide-react";
-import { Alert, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { EmailSendBar, useEmailDelivery } from "@/components/email/EmailDelivery";
 import { EmailDraftField } from "@/components/email/EmailDraftField";
+import { EmailStatus } from "@/components/email/EmailStatus";
 import { SelectedRecipient } from "@/components/email/SelectedRecipient";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 import { api } from "@/lib/api";
@@ -31,7 +30,7 @@ function canUseEmail(context: Awaited<ReturnType<typeof api.getAuthMe>> | undefi
 
 export default function EmailPage() {
   const authQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
-  const emailAccess = canUseEmail(authQuery.data);
+  const emailAccess = authQuery.isSuccess && canUseEmail(authQuery.data);
   const [audience, setAudience] = useState<EmailAudience>("agents");
   const [search, setSearch] = useState(() => emailText("search", ""));
   const [directorySearch, setDirectorySearch] = useState("");
@@ -68,7 +67,6 @@ export default function EmailPage() {
     : "Loading directory…";
   const configured = statusQuery.isSuccess && statusQuery.data.configured;
   const canSend = configured && selected.length > 0 && subject.valid && body.valid && !delivery.pending;
-  const isAdmin = authQuery.data?.role.toLowerCase() === "admin";
 
   function changeSearch(raw: string) {
     const next = emailText("search", raw);
@@ -126,51 +124,13 @@ export default function EmailPage() {
     );
   }
 
-  if (authQuery.isLoading) {
-    return <PageFrame className="max-w-6xl"><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></PageFrame>;
-  }
-
-  if (authQuery.isError) {
-    return <ErrorState title="Email access could not be checked" description="Your session could not be verified, so no recipient data was requested." actionLabel="Retry access check" onRetry={() => void authQuery.refetch()} retrying={authQuery.isFetching} />;
-  }
-
-  if (!emailAccess) {
-    return (
-      <EmptyState
-        className="mx-auto min-h-80 max-w-2xl"
-        icon={<ShieldCheck className="h-5 w-5" />}
-        title={authQuery.data?.auth_kind === "demo_fallback" ? "Sign in to send email" : "Email access is unavailable"}
-        description={authQuery.data?.app_mode === "demo" ? "Demo email delivery is limited to an authenticated administrator so public or non-admin demo sessions cannot create billable sends." : "An active agent, supervisor, or administrator session is required."}
-        action={authQuery.data?.auth_kind === "demo_fallback" ? <Link href="/login?next=/email" className="inline-flex min-h-10 items-center justify-center rounded-lg bg-semantic-primary px-4 text-sm font-semibold text-white">Sign in</Link> : undefined}
-      />
-    );
-  }
-
   return (
     <PageFrame className="max-w-6xl">
       <PageHeader eyebrow="Team communication" icon={<Mail className="h-5 w-5" />} title="Email" description="Send private SendGrid deliveries to team agents or synced end users." />
 
-      {!delivery.online ? (
-        <Alert title="Email offline" density="compact">
-          {delivery.pending ? "Waiting for the provider to confirm delivery." : "You can edit your draft. Sending requires a connection."}
-        </Alert>
-      ) : statusQuery.isLoading ? (
-        <Skeleton className="h-20 w-full" />
-      ) : statusQuery.isError ? (
-        <Alert variant="danger" title="Email status unavailable" action={<Button size="sm" variant="secondary" onClick={() => void statusQuery.refetch()}>Retry</Button>}>
-          Tickety OPS Tower could not confirm whether SendGrid is configured.
-        </Alert>
-      ) : configured ? (
-        <Alert variant="success" title="SendGrid is ready">
-          Messages are sent from the verified {statusQuery.data?.from_name || "Tickety OPS Tower"} sender. Recipient addresses remain private from one another.
-        </Alert>
-      ) : (
-        <Alert variant="warning" title="SendGrid setup required" action={isAdmin ? <Link href="/settings#settings-email" className="text-xs font-semibold text-semantic-primary hover:underline">Configure email</Link> : undefined}>
-          An administrator must save a SendGrid API key and verified sender email before messages can be sent.
-        </Alert>
-      )}
+      <EmailStatus auth={authQuery} status={statusQuery} allowed={emailAccess} online={delivery.online} pending={delivery.pending} />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+      {emailAccess && <div className="grid gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <fieldset disabled={delivery.pending} className="min-w-0 overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm" aria-labelledby="email-recipient-heading">
           <div className="border-b border-linen-400 p-4 sm:p-5">
             <h2 id="email-recipient-heading" className="text-sm font-semibold text-ink-700">Choose recipients</h2>
@@ -221,7 +181,10 @@ export default function EmailPage() {
             ) : directoryPaused ? (
               <EmptyState className="m-4" density="compact" title="Waiting for a connection" description="Your search will resume when you reconnect." />
             ) : recipientsQuery.isError ? (
-              <ErrorState className="m-4" title="Recipient directory unavailable" description="No addresses were loaded." onRetry={() => void recipientsQuery.refetch()} retrying={recipientsQuery.isFetching} />
+              <ErrorState className="m-4" title="Recipient directory unavailable" description="No addresses were loaded." onRetry={() => {
+                focusRecipient();
+                void recipientsQuery.refetch();
+              }} retrying={recipientsQuery.isFetching} />
             ) : recipients.length === 0 ? (
               <EmptyState className="m-4 min-h-48" icon={audience === "agents" ? <Users className="h-5 w-5" /> : <UserRound className="h-5 w-5" />} title={`No ${audience} found`} description={search.value ? "Try a different search." : audience === "users" ? "Refresh the external ITSM directory in Settings to load requesters." : "No active agents with deliverable email addresses are available."} />
             ) : (
@@ -293,7 +256,7 @@ export default function EmailPage() {
 
           <EmailSendBar delivery={delivery} count={selected.length} enabled={canSend} review={subject.error ? "subject" : body.error ? "message" : undefined} />
         </form>
-      </div>
+      </div>}
     </PageFrame>
   );
 }
