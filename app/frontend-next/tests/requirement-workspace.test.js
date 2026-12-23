@@ -152,7 +152,8 @@ test('focus routes blocking questions by business impact, preserving order withi
   const requirements = ['could', 'must', 'must', 'wont'].map((priority, index) => ({ ...item, id: `r${index}`, priority }));
   const decisions = requirements.map(row => ({ requirement_id: row.id, status: 'open', blocking: true, owner_role: row.id, question: `Question for ${row.id}` }));
   const workspace = { ...detail(requirements), decisions };
-  assert.match(workspaceFocus(workspace).reason, /Start with r1:/);
+  assert.match(workspaceFocus(workspace).reason, /3 blocking questions need a recorded decision. Start with r1:/);
+  assert.match(workspaceFocus({ ...workspace, decisions: [decisions[1]] }).reason, /1 blocking question needs a recorded decision/);
   assert.deepEqual(decisions.map(row => row.requirement_id), ['r0', 'r1', 'r2', 'r3']);
   decisions[1] = { ...decisions[1], status: 'resolved' };
   assert.match(workspaceFocus(workspace).reason, /Start with r2:/);

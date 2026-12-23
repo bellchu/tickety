@@ -320,8 +320,14 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const currentReview = reviewing ? detail.requirements.find(item => item.id === reviewing.id) : undefined;
   const reviewIssue = reviewing ? reviewUnavailableReason(reviewing, currentReview, blockedIds.has(reviewing.id)) : null;
 
+  function openDecisions(scope: string, decisionId = "") {
+    setDecisionScope(scope);
+    setDecisionRequest({ id: decisionId, includeRecorded: !decisionId });
+    setDecisionsOpen(true);
+  }
+
   function followFocus() {
-    if (focus.action === "decisions") { setDecisionScope(""); setDecisionRequest({ id: focus.decisionId }); setDecisionsOpen(true); }
+    if (focus.action === "decisions") openDecisions("", focus.decisionId);
     else if (focus.action === "source") {
       sourceHeading.current?.focus({ preventScroll: true });
       sourceHeading.current?.scrollIntoView({ block: "start" });
@@ -351,7 +357,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
       onConfirm={discard}
     />
     <section className="flex flex-col gap-5 rounded-xl border border-clay-300/40 bg-gradient-to-r from-[#06243A] to-[#103E50] p-5 text-white sm:flex-row sm:items-center sm:justify-between" aria-label="Suggested focus">
-      <div className="max-w-2xl"><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-200">Worth your attention</p><h2 className="mt-2 text-lg font-medium">{focus.title}</h2><p className="mt-2 text-sm leading-6 text-slate-200">{focus.reason}</p></div>
+      <div className="min-w-0 max-w-2xl [overflow-wrap:anywhere]"><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-200">Worth your attention</p><h2 className="mt-2 text-lg font-medium">{focus.title}</h2><p className="mt-2 line-clamp-5 text-sm leading-6 text-slate-200">{focus.reason}</p></div>
       <Button className="shrink-0" variant="secondary" trailingIcon={<ArrowUpRight size={15} />} disabled={Boolean(pending) || (focus.action === "export" && !canDeliverSnapshot)} onClick={followFocus}>{focus.label}</Button>
     </section>
     <DecisionLog decisionRequest={decisionRequest} onFindRequirements={requirementId => setFilters({ ...allRequirements, search: detail.requirements.find(item => item.id === requirementId)?.reference || "" })} pending={Boolean(pending)} onPendingChange={setDecisionPending} scope={decisionScope} onScopeChange={setDecisionScope} workspaceId={id} userId={userId} requirements={detail.requirements} decisions={detail.decisions || []} open={decisionsOpen} onToggle={() => setDecisionsOpen(!decisionsOpen)} seed={questionSeed} onSeedUsed={() => setQuestionSeed(null)} onSaved={refreshSavedWorkspace} />
@@ -431,7 +437,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           total={detail.requirements.length}
         />
     {canAI && detail.requirements.length >= 2 && <CrossReviewPanel workspaceId={id} items={detail.requirements} onQuestion={trackQuestion} />}
-    {historyItem && <RequirementHistoryPanel onDecisions={() => { setDecisionScope(historyItem); setDecisionRequest({ id: "", includeRecorded: true }); setDecisionsOpen(true); }} sourceNames={sourceNames} key={historyItem} workspaceId={id} itemId={historyItem} revision={detail.requirements.find(item => item.id === historyItem)?.revision || 0} onClose={() => setHistoryItem(null)} />}
+    {historyItem && <RequirementHistoryPanel onDecisions={() => openDecisions(historyItem)} sourceNames={sourceNames} key={historyItem} workspaceId={id} itemId={historyItem} revision={detail.requirements.find(item => item.id === historyItem)?.revision || 0} onClose={() => setHistoryItem(null)} />}
     {gathered && <section className={`${panelStyle} space-y-4`} aria-label="AI gathering suggestions">
       <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">AI gathering suggestions</h2><Button variant="ghost" onClick={() => setGathered(null)}>Dismiss suggestions</Button></div>
       <p className="text-xs text-ink-400">{gathered.model} · {detail.sources.find(item => item.id === gathered.source_id)?.title}</p>
@@ -538,7 +544,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
             title.focus({ preventScroll: true });
             title.scrollIntoView({ block: "start" });
           }}
-          onDecisions={() => { setDecisionScope(row.id); setDecisionsOpen(true); }}
+          onDecisions={() => openDecisions(row.id)}
           onEvidence={() => jumpToSource(row.source_id, { quote: row.evidence_quote, reference: row.reference })}
           onEdit={() => switchEditor(() => edit(row))}
           onHistory={() => setHistoryItem(row.id)}

@@ -20,7 +20,7 @@ function loadDecisionLog(overrides = {}) {
     '@/lib/api': { api: {}, APIError: Error },
     '@/lib/date-time': { formatLocalDateTime: value => value },
     '@/components/ui': {
-      Button: ({ children, disabled, type }) => React.createElement('button', { disabled, type }, children),
+      Button: ({ children, disabled, type, ...props }) => React.createElement('button', { disabled, type, 'aria-expanded': props['aria-expanded'], 'aria-describedby': props['aria-describedby'] }, children),
       ConfirmDialog: () => null,
     },
   };
@@ -82,7 +82,7 @@ test('workspace save blocks question submission and answer actions', () => {
   const html = render({ pending: true });
   assert.match(html, /<fieldset disabled=""/);
   assert.match(html, /<button disabled="" type="submit">Track question<\/button>/);
-  assert.match(html, /<button disabled="">Record an answer<\/button>/);
+  assert.match(html, /<button disabled="" aria-describedby="decision-d0-question">Record an answer<\/button>/);
 });
 test('workspace save also protects a restored answer until the shared operation finishes', () => {
   const draft = { question: '', owner: '', requirementId: '', blocking: true, resolving: 'd199', resolution: 'Unsubmitted business rationale' };
@@ -109,7 +109,7 @@ test('decision save reports busy through the request and subsequent refresh, the
   const changes = [];
   const client = new query.QueryClient();
   const Component = loadDecisionLog({
-    react: { ...React, useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}], useEffect() {}, useMemo: compute => compute() },
+    react: { ...React, useRef: initial => ({ current: initial }), useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}], useEffect() {}, useMemo: compute => compute() },
     '@tanstack/react-query': { useQueryClient: () => client },
     '@/lib/api': { api: { addRequirementDecision: () => request.promise }, APIError: Error },
   });
@@ -150,7 +150,7 @@ test('recording an answer retains an actionable follow-up after the open questio
   let saved = false;
   const targets = [];
   const Component = loadDecisionLog({
-    react: { ...React, useEffect() {}, useMemo: compute => compute(), useState(initial) {
+    react: { ...React, useRef: initial => state[cursor++] ??= { current: initial }, useEffect() {}, useMemo: compute => compute(), useState(initial) {
       const index = cursor++;
       if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
       return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
@@ -190,7 +190,7 @@ test('opening a suggestion clears old register filters without changing an answe
   const state = [], effects = [];
   let cursor = 0;
   const Component = loadDecisionLog({
-    react: { ...React, useMemo: compute => compute(), useEffect: effect => effects.push(effect), useState(initial) {
+    react: { ...React, useRef: initial => state[cursor++] ??= { current: initial }, useMemo: compute => compute(), useEffect: effect => effects.push(effect), useState(initial) {
       const index = cursor++;
       if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
       return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
@@ -251,4 +251,105 @@ test('closed decision log keeps summary counts without evaluating the hidden reg
   assert.ok(html.includes('200 blocking'));
   assert.ok(render({ component }).includes('Business question 0'));
   assert.equal(scans, 1);
+});
+
+test('the decision disclosure and the related-decision links name visible destinations', () => {
+  for (const open of [true, false]) {
+    const html = render({ open });
+    assert.match(html, new RegExp('aria-expanded="' + open + '"'));
+    assert.equal((html.match(/id="business-decisions"/g) || []).length, 1);
+    if (open) {
+      assert.match(html, /<h3 [^>]*id="business-decisions"[^>]*tabindex="-1"/);
+      assert.match(html, /<h4 [^>]*tabindex="-1"/);
+      assert.match(html, /aria-describedby="[^"]+-question"/);
+    }
+  }
+});
+
+function decisionNavigation() {
+  let cursor = 0;
+  const state = [];
+  const events = [];
+  const client = new query.QueryClient();
+  const Button = () => null;
+  const ConfirmDialog = () => null;
+  const Component = loadDecisionLog({
+    react: {
+      ...React, useMemo: compute => compute(), useEffect() {}, useId: () => 'register',
+      useRef: initial => state[cursor++] ??= { current: initial },
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+        return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
+      },
+    },
+    '@tanstack/react-query': { useQueryClient: () => client },
+    '@/components/ui': { Button, ConfirmDialog },
+  });
+  const control = name => ({
+    focus: () => events.push(name),
+    scrollIntoView: ({ block }) => events.push(block),
+  });
+  function draw(decisionRequest) {
+    cursor = 0;
+    const tree = Component({ workspaceId: 'w1', userId: 'owner', requirements: [], decisions,
+      open: true, scope: '', seed: null, pending: false, decisionRequest, onFindRequirements() {} });
+    const buttons = descendants(tree, Button);
+    const headings = descendants(tree, 'h4');
+    const labels = descendants(tree, 'label');
+    const register = descendants(tree, 'h3').find(node => node.props.children === 'Decision register');
+    register.props.ref?.(control('register'));
+    headings.forEach(node => node.props.ref?.(control(node.props.children)));
+    labels.forEach(node => node.props.ref?.({ control: control(node.props.children[0]) }));
+    buttons.forEach(node => node.props.ref?.(control(node.props.children)));
+    return {
+      click: (label, index = 0) => buttons.filter(node => node.props.children === label)[index].props.onClick(),
+      search: value => descendants(tree, 'input').find(node => node.props.type === 'search').props.onChange({ target: { value } }),
+      answer: value => labels.find(node => node.props.children[0] === 'Decision and rationale').props.children[1].props.onChange({ target: { value } }),
+      dialog: descendants(tree, ConfirmDialog)[0].props,
+    };
+  }
+  return { draw, events };
+}
+
+test('suggestions focus the requested question once per activation, including a repeated request', () => {
+  const { draw, events } = decisionNavigation();
+  const request = { id: 'd199' };
+  draw().search('no match');
+  draw(request);
+  draw(request).search('no match');
+  draw(request);
+  assert.deepEqual(events, ['Business question 199', 'start']);
+  draw({ ...request });
+  assert.deepEqual(events, ['Business question 199', 'start', 'Business question 199', 'start']);
+});
+
+test('opening and cancelling an answer returns to its action or the register if filtered out', () => {
+  for (const filtered of [true, false]) {
+    const { draw, events } = decisionNavigation();
+    draw().click('Record an answer');
+    const form = draw();
+    if (filtered) form.search('no match');
+    draw().click('Cancel');
+    draw();
+    draw();
+    assert.deepEqual(events, ['Decision and rationale', 'center', ...(filtered ? ['register', 'start'] : ['Record an answer', 'center'])]);
+  }
+});
+
+test('keeping or replacing an answer moves focus only after the draft guard closes', () => {
+  for (const replace of [true, false]) {
+    const { draw, events } = decisionNavigation();
+    draw().click('Record an answer');
+    draw().answer('Keep my answer');
+    draw().click('Record an answer');
+    const { dialog } = draw();
+    assert.equal(dialog.open, true);
+    assert.deepEqual(events, ['Decision and rationale', 'center']);
+    if (replace) dialog.onConfirm();
+    else dialog.onOpenChange(false);
+    draw();
+    draw();
+    assert.deepEqual(events, ['Decision and rationale', 'center', 'Decision and rationale', 'center']);
+  }
 });
