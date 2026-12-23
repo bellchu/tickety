@@ -61,3 +61,29 @@ export function matchesTimeEntry(entry: TimeEntry, input: TimeEntryInput, author
 export function timeEntryPageKey(ticketId: string, userId: string | undefined, limit: number, offset: number) {
   return [...timeReportKey(ticketId), "entries", userId, limit, offset] as const;
 }
+
+interface TimeEntryPageState {
+  offset: number;
+  limit: number;
+  count: number;
+  hasMore: boolean;
+  pending: boolean;
+  paused: boolean;
+  failed: boolean;
+}
+
+export function timeEntryPagination({ offset, limit, count, hasMore, pending, paused, failed }: TimeEntryPageState) {
+  const page = Math.floor(offset / limit) + 1;
+  const previous = offset > 0 ? Math.max(0, offset - limit) : null;
+  const state = paused ? "paused" : failed ? "failed" : pending ? "loading"
+    : count ? "ready" : previous === null ? "empty" : "pastEnd";
+  const next = state === "ready" && hasMore ? offset + limit : null;
+  const range = count === 1 ? String(offset + 1) : `${offset + 1}–${offset + count}`;
+  const status = state === "loading" ? `Loading page ${page}…`
+    : state === "paused" ? `Waiting for a connection to load page ${page}`
+    : state === "failed" ? `Page ${page} unavailable`
+    : state === "pastEnd" ? `No entries on page ${page}`
+    : state === "empty" ? "No entries in the current view"
+    : `Page ${page} · Showing ${range}${hasMore ? " · More available" : ""}`;
+  return { state, page, previous, next, status, range: state === "ready" ? range : null };
+}

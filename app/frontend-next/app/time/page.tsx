@@ -11,7 +11,7 @@ import { TimeReportFilter } from "@/components/time/TimeReportFilter";
 import { SearchField } from "@/components/ui/SearchField";
 import { api, APIError } from "@/lib/api";
 import { ticketSearchState } from "@/lib/ticket-search";
-import { formatDuration, matchesTimeEntry, refreshTimeReports, timeEntryDraft, timeEntryPageKey, timeReportKey, type TimeEntryInput } from "@/lib/time-entry";
+import { formatDuration, matchesTimeEntry, refreshTimeReports, timeEntryDraft, timeEntryPageKey, timeEntryPagination, timeReportKey, type TimeEntryInput } from "@/lib/time-entry";
 import { resolvedLocalTimeZone } from "@/lib/date-time";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
@@ -31,7 +31,7 @@ export default function TimePage() {
   const [entryOffset, setEntryOffset] = useState(0);
   const [formOpen, setFormOpen] = useState(false);
   const summaryRef = useRef<HTMLElement>(null);
-  const entriesRef = useRef<HTMLElement>(null);
+  const entriesHeading = useRef<HTMLHeadingElement>(null);
   const localTimeZone = resolvedLocalTimeZone();
   const meQuery = useQuery({ queryKey: ["auth-me"], queryFn: api.getAuthMe, retry: false });
   const role = (meQuery.data?.role || "").toLowerCase();
@@ -85,16 +85,29 @@ export default function TimePage() {
     summaryRef.current?.focus();
     void summaryQuery.refetch();
   };
+  const focusEntries = () => {
+    entriesHeading.current?.focus({ preventScroll: true });
+    entriesHeading.current?.scrollIntoView({ block: "start" });
+  };
+  const changePage = (offset: number | null) => {
+    if (offset === null) return;
+    focusEntries();
+    setEntryOffset(offset);
+  };
   const retryEntries = () => {
-    entriesRef.current?.focus();
+    focusEntries();
     void entriesQuery.refetch();
   };
   const entries = entriesQuery.data?.entries ?? [];
-  const entryPageLimit = entriesQuery.data?.limit ?? TIME_ENTRY_PAGE_SIZE;
-  const entryPageOffset = entriesQuery.data?.offset ?? entryOffset;
-  const firstEntry = entries.length > 0 ? entryPageOffset + 1 : 0;
-  const lastEntry = entryPageOffset + entries.length;
-  const entryPage = Math.floor(entryPageOffset / entryPageLimit) + 1;
+  const pagination = timeEntryPagination({
+    offset: entriesQuery.data?.offset ?? entryOffset,
+    limit: entriesQuery.data?.limit ?? TIME_ENTRY_PAGE_SIZE,
+    count: entries.length,
+    hasMore: Boolean(entriesQuery.data?.hasMore),
+    pending: entriesQuery.isPending,
+    paused: entriesQuery.isPaused,
+    failed: entriesQuery.isError,
+  });
   const average = summaryQuery.data?.average_hours_per_ticket;
   const summaryTicketCount = summaryQuery.data?.ticket_count ?? 0;
 
@@ -134,25 +147,63 @@ export default function TimePage() {
         )}
       </section>
 
-      <section ref={entriesRef} tabIndex={-1} aria-label="Recorded entries" aria-busy={entriesQuery.isFetching} className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm">
+      <section aria-label="Recorded entries" aria-busy={entriesQuery.isFetching} className="overflow-hidden rounded-2xl border border-linen-400 bg-linen-50 shadow-sm">
         <div className="border-b border-linen-400 p-4">
-          <h2 className="text-sm font-semibold text-ink-700">Recorded entries</h2>
-          <p className="mt-1 text-xs text-ink-500">
-            {entriesQuery.isLoading ? "Loading current page…" : entriesQuery.isError ? "Current page unavailable"
-              : entries.length ? `Showing ${firstEntry}–${lastEntry}${entriesQuery.data?.hasMore ? " · More available" : ""}`
-              : "No entries in the current view"}
-          </p>
+          <h2 ref={entriesHeading} tabIndex={-1} className="w-fit scroll-mt-24 rounded text-sm font-semibold text-ink-700 lg:scroll-mt-8">Recorded entries</h2>
+          <p role="status" aria-atomic="true" className="mt-2 text-xs text-ink-500">{pagination.status}</p>
         </div>
-        {entriesQuery.isLoading ? <div className="space-y-3 p-5" aria-label="Loading time entries">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div> : entriesQuery.isError ? <ErrorState className="m-5" title="Time entries could not be loaded" description="The current filter was preserved. Try the request again." onRetry={retryEntries} retrying={entriesQuery.isFetching} /> : entries.length === 0 ? <EmptyState className="m-5" icon={<Clock3 className="h-5 w-5" />} title={ticketFilter ? "No time recorded for this ticket" : "No time entries yet"} description={ticketFilter ? "Select another ticket or add the first entry for this work item." : "Log work as it happens to keep reporting accurate."} action={<Button onClick={openForm} disabled={!author}>Log time</Button>} /> : <>
-          <TimeEntryList entries={entries} />
-          <nav aria-label="Time entry pagination" className="flex flex-col gap-3 border-t border-linen-400 bg-linen-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-ink-500">Showing <span className="font-semibold text-ink-700">{firstEntry}–{lastEntry}</span> · page {entryPage}</p>
+        {pagination.state === "loading" && (
+          <div className="space-y-3 p-5" aria-hidden="true">
+            {Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}
+          </div>
+        )}
+        {pagination.state === "paused" && (
+          <EmptyState className="m-3" density="compact" title="You’re offline" description="This page will load when you reconnect." />
+        )}
+        {pagination.state === "failed" && (
+          <ErrorState
+            className="m-3"
+            density="compact"
+            title="Time entries could not be loaded"
+            description="Your ticket filter is unchanged."
+            onRetry={retryEntries}
+            retrying={entriesQuery.isFetching}
+          />
+        )}
+        {pagination.state === "pastEnd" && (
+          <EmptyState className="m-3" density="compact" title="End of recorded entries" description="Go back to review earlier pages." />
+        )}
+        {pagination.state === "empty" && (
+          <EmptyState
+            className="m-5"
+            icon={<Clock3 className="h-5 w-5" />}
+            title={ticketFilter ? "No time recorded for this ticket" : "No time entries yet"}
+            description={ticketFilter ? "Select another ticket or add the first entry for this work item." : "Log work as it happens to keep reporting accurate."}
+            action={<Button onClick={openForm} disabled={!author}>Log time</Button>}
+          />
+        )}
+        {pagination.state === "ready" && <TimeEntryList entries={entries} />}
+        {(pagination.previous !== null || pagination.next !== null) && (
+          <nav aria-label="Time entry pagination" className="flex flex-wrap items-center justify-between gap-3 border-t border-linen-400 bg-linen-100 px-4 py-3">
+            <p className="text-xs font-medium tabular-nums text-ink-600">Page {pagination.page}{pagination.range && ` · ${pagination.range}`}</p>
             <div className="flex items-center gap-2">
-              <Button type="button" variant="secondary" size="sm" disabled={entryPageOffset === 0 || entriesQuery.isFetching} onClick={() => setEntryOffset(Math.max(0, entryPageOffset - entryPageLimit))} leadingIcon={<ChevronLeft className="h-3.5 w-3.5" />}>Previous</Button>
-              <Button type="button" variant="secondary" size="sm" disabled={!entriesQuery.data?.hasMore || entriesQuery.isFetching} onClick={() => setEntryOffset(entryPageOffset + entryPageLimit)} trailingIcon={<ChevronRight className="h-3.5 w-3.5" />}>Next</Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={pagination.previous === null}
+                onClick={() => changePage(pagination.previous)}
+                leadingIcon={<ChevronLeft className="h-3.5 w-3.5" />}
+              >Previous</Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={pagination.next === null || entriesQuery.isFetching}
+                onClick={() => changePage(pagination.next)}
+                trailingIcon={<ChevronRight className="h-3.5 w-3.5" />}
+              >Next</Button>
             </div>
           </nav>
-        </>}
+        )}
       </section>
       {formOpen && author && <LogTimeDialog
         onClose={closeForm}
