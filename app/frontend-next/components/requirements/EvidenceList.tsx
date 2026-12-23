@@ -22,7 +22,7 @@ interface EvidenceListProps {
   onToggle: (id: string) => void;
   onShowLinked: (id: string) => void;
   onLink: (id: string) => void;
-  onExplore?: (id: string) => void;
+  onExplore?: (id: string, trigger: HTMLButtonElement) => void;
   children: ReactNode;
 }
 
@@ -123,7 +123,7 @@ export function EvidenceList({
           pending={exploring}
           pendingLabel="Exploring"
           disabled={Boolean(pending)}
-          onClick={() => onExplore(item.id)}
+          onClick={event => onExplore(item.id, event.currentTarget)}
         >Explore with AI</Button>}
       </div>
     </article>;

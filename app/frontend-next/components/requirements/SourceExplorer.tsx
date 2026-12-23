@@ -24,7 +24,7 @@ interface SourceExplorerProps {
   busy: boolean;
   onRetry: () => void;
   onCapture: (excerpt: string) => void;
-  onExplore: (excerpt: string) => Promise<void>;
+  onExplore: (excerpt: string, trigger: HTMLButtonElement) => void;
 }
 
 function focusInView(target: HTMLElement | null, block: ScrollLogicalPosition) {
@@ -139,7 +139,7 @@ export function SourceExplorer({
         </div>}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" disabled={busy || !matches || bounds.length > 4000} onClick={() => onCapture(passage)}>Draft a requirement from this passage</Button>
-          {canAI && <Button size="sm" variant="secondary" leadingIcon={<Sparkles size={13} />} disabled={busy || !matches} onClick={() => onExplore(passage)}>Explore this passage</Button>}
+          {canAI && <Button size="sm" variant="secondary" leadingIcon={<Sparkles size={13} />} disabled={busy || !matches} onClick={event => onExplore(passage, event.currentTarget)}>Explore this passage</Button>}
         </div>
       </div>
     </>}

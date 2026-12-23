@@ -62,7 +62,7 @@ test("changing fields is independent and a full reset focuses search without mod
 
 function evidence(value, count, total) {
   const events = [];
-  const tree = EvidenceFilters({ value, count, total, unexplored: 1, onChange: update => events.push(update) });
+  const tree = EvidenceFilters({ value, count, total, unexplored: 1, searchRef: { current: null }, onChange: update => events.push(update) });
   const search = descendants(tree, "input")[0].props;
   const selects = descendants(tree, "select").map(node => node.props);
   const status = descendants(tree, "p").find(node => node.props.role === "status");

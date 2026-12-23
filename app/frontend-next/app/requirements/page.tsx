@@ -18,6 +18,7 @@ import { InitiativeHeader } from "@/components/requirements/InitiativeHeader";
 import { InitiativeResults } from "@/components/requirements/InitiativeResults";
 import { RequirementHistoryPanel } from "@/components/requirements/RequirementHistoryPanel";
 import { CrossReviewPanel } from "@/components/requirements/CrossReviewPanel";
+import { ExplorationPanel, useEvidenceExploration } from "@/components/requirements/ExplorationPanel";
 import { EvidenceList } from "@/components/requirements/EvidenceList";
 import { SourceExplorer } from "@/components/requirements/SourceExplorer";
 import { SourceIntakeForm } from "@/components/requirements/SourceIntakeForm";
@@ -31,7 +32,7 @@ import { RequirementForm, useRequirementFormNavigation } from "@/components/requ
 import { RequirementCard } from "@/components/requirements/RequirementCard";
 import { requirementRequestTypeLabels, filterSources, orderRequirements, type RequirementOrder, reviewUnavailableReason, sourceRequirementCounts, blockedRequirementIds, filterRequirements, workspaceFocus } from "@/lib/requirement-workspace";
 import { api, APIError } from "@/lib/api";
-import type { BusinessRequirement, GatherSuggestions, RequirementAssistance, RequirementDraft, RequirementPriority, RequirementWorkspaceDetail } from "@/lib/requirements-types";
+import type { BusinessRequirement, RequirementAssistance, RequirementDraft, RequirementPriority, RequirementWorkspaceDetail } from "@/lib/requirements-types";
 import { Button, ConfirmDialog } from "@/components/ui";
 import { LoginLink } from "@/components/layout/LoginLink";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
@@ -163,13 +164,13 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const [showForm, setShowForm] = useState(restored?.showForm || false);
   const [operationPending, setPending] = useState("");
   const [decisionPending, setDecisionPending] = useState(false);
-  const pending = operationPending || (decisionPending ? "decision" : "");
+  const gathering = useEvidenceExploration(id);
+  const pending = operationPending || gathering.pending || (decisionPending ? "decision" : "");
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState(restored ? "Unsaved work restored in this tab. Review it before saving." : "");
   const [reviewing, setReviewing] = useState<BusinessRequirement | null>(restored?.reviewing || null);
   const [reviewerRole, setReviewerRole] = useState(restored?.reviewerRole || "Product Owner");
   const [reviewNote, setReviewNote] = useState(restored?.reviewNote || "");
-  const [gathered, setGathered] = useState<GatherSuggestions | null>(null);
   const [assistance, setAssistance] = useState<{ item: BusinessRequirement; result: RequirementAssistance } | null>(null);
   const source = useQuery(requirementSourceQuery(userId, id, draft.source_id, api.getRequirementSource, showForm));
   const evidence = useQuery(requirementSourceQuery(userId, id, sourceViewing, api.getRequirementSource));
@@ -262,11 +263,11 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     }
   }
 
-  function explore(sourceId: string, excerpt?: string) {
-    return run(`gather-${sourceId}`, async () => {
-      setGathered(null);
-      setGathered(await api.gatherRequirements(id, sourceId, excerpt));
-    }, undefined, false);
+  function explore(sourceId: string, trigger: HTMLButtonElement, excerpt?: string) {
+    if (pending || !canAI) return;
+    setNotice("");
+    setError(null);
+    void gathering.explore(sourceId, trigger, excerpt);
   }
 
   function captureFromSource(sourceId: string, excerpt = "") {
@@ -415,6 +416,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           refreshFailed={query.isError}
         />
         {detail.sources.length > 0 && <EvidenceFilters
+          searchRef={gathering.searchRef}
           value={evidenceFilters}
           onChange={setEvidenceFilters}
           count={visibleSources.length}
@@ -434,7 +436,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           onToggle={sourceId => setSourceView(sourceViewing === sourceId ? undefined : { id: sourceId })}
           onShowLinked={sourceId => setFilters({ ...allRequirements, sourceFilter: sourceId })}
           onLink={captureFromSource}
-          onExplore={canAI ? sourceId => explore(sourceId) : undefined}
+          onExplore={canAI ? explore : undefined}
         >
           {sourceView && <SourceExplorer
             userId={userId}
@@ -450,7 +452,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
             canAI={canAI}
             busy={Boolean(pending)}
             onCapture={excerpt => captureFromSource(sourceView.id, excerpt)}
-            onExplore={excerpt => explore(sourceView.id, excerpt)}
+            onExplore={(excerpt, trigger) => explore(sourceView.id, trigger, excerpt)}
           />}
         </EvidenceList>
         {canAI && <p className="text-xs leading-5 text-ink-400">AI uses your configured provider and the material you select. Suggestions need your review; they never sign off requirements.</p>}
@@ -483,16 +485,26 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
       onDecisions={() => openDecisions(historyItem.id)}
       onClose={() => setHistoryItem(null)}
     />}
-    {gathered && <section className={`${panelStyle} space-y-4`} aria-label="AI gathering suggestions">
-      <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">AI gathering suggestions</h2><Button variant="ghost" onClick={() => setGathered(null)}>Dismiss suggestions</Button></div>
-      <p className="text-xs text-ink-400">{gathered.model} · {detail.sources.find(item => item.id === gathered.source_id)?.title}</p>
-      {gathered.scope === "excerpt" && <p className="text-sm text-ink-500">These suggestions cover only your selected passage. Explore other passages to review the rest of the source.</p>}
-      {gathered.source_truncated && <p className="text-sm text-amber-800">Only part of this source fit in the analysis. Review the full source for missing requirements.</p>}
-      {gathered.discarded_candidates > 0 && <p className="text-sm text-amber-800">{gathered.discarded_candidates} suggestions were excluded because their evidence could not be matched to the source.</p>}
-      {gathered.candidates.length === 0 && <p className="text-sm">No verifiable requirements were found. You can gather a requirement manually.</p>}
-      {gathered.questions.length > 0 && <div><h3 className="text-sm font-semibold">Questions for stakeholders</h3><ul className="list-disc pl-5 text-sm">{gathered.questions.map((question, index) => <li key={index}>{question}<Button size="sm" variant="ghost" onClick={() => trackQuestion(question, null)}>Track question</Button></li>)}</ul></div>}
-      {gathered.candidates.map((candidate, index) => <article key={index} className="space-y-3 rounded-lg border border-linen-400 p-4"><h3 className="font-semibold">{candidate.title}</h3><p className="text-sm text-ink-500">{candidate.action}</p><blockquote className="border-l-2 border-clay-300 pl-3 text-sm">{candidate.evidence_quote}</blockquote>{candidate.assumptions.length > 0 && <div className="text-sm text-amber-800"><strong>Assumptions to confirm</strong><ul className="list-disc pl-5">{candidate.assumptions.map((assumption, index) => <li key={index}>{assumption}</li>)}</ul></div>}<Button variant="secondary" disabled={Boolean(pending)} onClick={() => switchEditor(() => { edit(); const { assumptions: _assumptions, ...fields } = candidate; setDraft({ ...fields, source_id: gathered.source_id }); setCriteria(candidate.acceptance_criteria); setDraftAssumptions(candidate.assumptions); setGathered(null); })}>Review draft</Button></article>)}
-    </section>}
+    {gathering.exploration && <ExplorationPanel
+      exploration={gathering.exploration}
+      sourceTitle={sourceNames.get(gathering.exploration.sourceId) ?? "Source unavailable"}
+      headingRef={gathering.headingRef}
+      busy={Boolean(pending)}
+      onDismiss={() => gathering.close(true)}
+      onQuestion={question => trackQuestion(question, null)}
+      onReview={candidate => {
+        const sourceId = gathering.exploration?.sourceId;
+        if (!sourceId) return;
+        switchEditor(() => {
+          edit();
+          const { assumptions, ...fields } = candidate;
+          setDraft({ ...fields, source_id: sourceId });
+          setCriteria(candidate.acceptance_criteria);
+          setDraftAssumptions(assumptions);
+          gathering.close(false);
+        }, gathering.opener.current);
+      }}
+    />}
     {assistance && <AIRequirementReview assistance={assistance} current={assistanceItem} busy={Boolean(pending)}
       onDismiss={() => setAssistance(null)}
       onQuestion={trackQuestion}

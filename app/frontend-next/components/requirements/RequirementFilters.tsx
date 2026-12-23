@@ -105,6 +105,7 @@ interface EvidenceFilterValues {
 export const allEvidence: EvidenceFilterValues = { search: "", kind: "", review: "all" };
 
 interface EvidenceFiltersProps {
+  searchRef: RefObject<HTMLInputElement | null>;
   value: EvidenceFilterValues;
   onChange: (value: EvidenceFilterValues) => void;
   count: number;
@@ -112,8 +113,7 @@ interface EvidenceFiltersProps {
   unexplored: number;
 }
 
-export function EvidenceFilters({ value, onChange, count, total, unexplored }: EvidenceFiltersProps) {
-  const searchRef = useRef<HTMLInputElement>(null);
+export function EvidenceFilters({ value, onChange, count, total, unexplored, searchRef }: EvidenceFiltersProps) {
   const { search, kind, review } = value;
   const filtered = Boolean(search || kind || review !== "all");
 

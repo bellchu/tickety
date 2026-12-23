@@ -74,7 +74,7 @@ test("source-specific actions keep their visible label and dispatch the correct 
           }
           for (const [button, name] of [[view.actions("Link a requirement")[i], "link"], [view.actions("Explore with AI")[i], "explore"], [view.links[i]?.props, "linked"]]) {
             if (!button) continue;
-            button.onClick();
+            button.onClick({ currentTarget: button });
             assert.deepEqual(events.pop(), [name, id]);
           }
         }
