@@ -282,18 +282,6 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     });
   }
 
-  async function saveSource(data: Parameters<typeof api.addRequirementSource>[1]) {
-    let saved: Awaited<ReturnType<typeof api.addRequirementSource>> | undefined;
-    await run("source", async () => { saved = await api.addRequirementSource(id, data); }, () => {
-      setSourceFormOpen(false);
-      if (saved) {
-        revealSource(saved.id);
-        setNotice(saved.reused ? `This content is already saved as “${saved.title}”. The existing evidence was reused.` : "Source saved.");
-      }
-    });
-    return Boolean(saved);
-  }
-
   const canDeliverSnapshot = Boolean(detail) && !pending && !query.isFetching && !query.isError;
   function exportCurrentBrief() {
     if (detail && canDeliverSnapshot) exportBrief(detail);
@@ -398,13 +386,24 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
         <SourceIntakeForm
           workspaceId={id}
           userId={userId}
-          sourceCount={detail.sources.length}
+          sourceNames={sourceNames}
           unexploredCount={unexploredSourceCount}
           headingRef={sourceHeading}
           open={sourceFormOpen}
           onOpenChange={setSourceFormOpen}
           pending={pending}
-          onSave={saveSource}
+          onPendingChange={saving => {
+            setPending(saving ? "source" : "");
+            if (saving) {
+              setError(null);
+              setNotice("");
+            }
+          }}
+          onSaved={revealSource}
+          onRead={jumpToSource}
+          onRefresh={refreshSavedWorkspace}
+          refreshing={query.isFetching}
+          refreshFailed={query.isError}
         />
         {detail.sources.length > 0 && <EvidenceFilters
           value={evidenceFilters}

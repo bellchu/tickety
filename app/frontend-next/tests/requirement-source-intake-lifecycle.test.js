@@ -6,7 +6,11 @@ const { QueryClient } = require('@tanstack/react-query');
 const { loadPureTs, loadComponentTs } = require('./helpers/load-pure-ts');
 const drafts = loadPureTs('requirement-editor-cache.ts');
 
-function intake(client) {
+class APIError extends Error {
+  status = 409;
+}
+
+function intake(client, addRequirementSource = async () => {}) {
   const state = [];
   let cursor = 0, preparations = 0;
   let finish, fail;
@@ -35,15 +39,15 @@ function intake(client) {
     '@/lib/requirement-source-import': { prepareRequirementSource: () => { preparations++; return request; } },
     '@/lib/requirement-errors': { requirementErrorMessage: String },
     '@/lib/requirement-editor-cache': drafts,
-    '@/lib/api': { api: {} }, '@/components/ui': { Button: 'button', ConfirmDialog: 'dialog' },
+    '@/lib/api': { api: { addRequirementSource }, APIError }, '@/components/ui': { Button: 'button', ConfirmDialog: 'dialog' },
     './fields': { Field: 'label', inputStyle: '', panelStyle: '', kinds: {} },
   };
   const { SourceIntakeForm } = loadComponentTs('requirements/SourceIntakeForm.tsx', dependencies);
   const render = (options = {}) => {
     cursor = 0;
     return SourceIntakeForm({
-      workspaceId: 'w1', userId: 'owner', sourceCount: 1, unexploredCount: 1, open: true,
-      headingRef: { current: null }, pending: '', onSave() {}, ...options,
+      workspaceId: 'w1', userId: 'owner', sourceNames: new Map([['a', 'Original']]), unexploredCount: 1, open: true,
+      headingRef: { current: null }, pending: '', onRefresh: async () => {}, onPendingChange() {}, onSaved() {}, onOpenChange() {}, ...options,
     });
   };
   return {
@@ -134,7 +138,7 @@ test('the first source always has a focus target and no redundant disclosure con
     const form = intake(client);
     for (const open of [true, false]) {
       const headingRef = { current: null };
-      const tree = form.render({ open, headingRef, sourceCount: 0, unexploredCount: 0 });
+      const tree = form.render({ open, headingRef, sourceNames: new Map(), unexploredCount: 0 });
       const heading = descendants(tree, 'h2').find(node => node.props.children === 'Add supporting material');
       assert.equal(heading.props.tabIndex, -1);
       assert.equal(heading.props.ref, headingRef);
@@ -267,5 +271,84 @@ test('an overlong imported title stays editable with its own Unicode-aware corre
     titleField().props.onChange({ target: { value: '😀'.repeat(200) } });
     assert.equal(titleField().props['aria-describedby'], undefined);
     assert.deepEqual(drafts.readRequirementSourceDraft(client, 'owner', 'w1'), { ...preview, title: '😀'.repeat(200) });
+  } finally { client.clear(); }
+});
+
+function submit(form, options) {
+  return descendants(form.render(options), 'form')[0].props.onSubmit({ preventDefault() {} });
+}
+
+function feedback(form, options) {
+  return descendants(form.render(options), 'div').find(node => node.props['aria-atomic'] === 'true');
+}
+
+test('source saves guard the draft and pending boundary across every response and refresh outcome', async () => {
+  for (const result of ['saved', 'reused', 'invalid', 'conflict']) {
+    for (const failedRefresh of [true, false]) {
+      const client = new QueryClient();
+      const events = [];
+      const accepted = ['saved', 'reused'].includes(result);
+      const saved = { id: 'a', title: 'Original', reused: result === 'reused' };
+      try {
+        drafts.rememberRequirementSourceDraft(client, 'owner', 'w1', preview);
+        const form = intake(client, async (workspace, payload) => {
+          assert.equal(workspace, 'w1');
+          assert.deepEqual(payload, { title: preview.title, content: preview.content, kind: preview.kind });
+          events.push('submit');
+          if (result === 'invalid') throw new Error('Bad title');
+          if (result === 'conflict') throw new APIError('Changed');
+          return saved;
+        });
+        const options = {
+          onPendingChange: next => events.push(next),
+          onSaved: id => events.push(id),
+          onRefresh: async () => {
+            events.push('refresh');
+            if (failedRefresh) throw new Error('Offline');
+          },
+          onRead: id => events.push('read '+id),
+        };
+        const request = submit(form, options);
+        const working = feedback(form, options);
+        assert.equal(working.props.role, 'status');
+        const target = focusTarget();
+        working.props.ref(target);
+        const other = focusTarget();
+        other.ownerDocument = { activeElement: target };
+        await request;
+        const response = feedback(form, options);
+        response.props.ref(other);
+        assert.deepEqual(target.events, ['focus', 'start']);
+        assert.deepEqual(other.events, []);
+        assert.deepEqual(events, [true, 'submit', ...(accepted ? ['a'] : []), ...(result !== 'invalid' ? ['refresh'] : []), false]);
+        assert.equal(response.props.role, accepted ? 'status' : 'alert');
+        assert.deepEqual(drafts.readRequirementSourceDraft(client, 'owner', 'w1'), accepted ? undefined : preview);
+        if (!accepted) {
+          assert.equal(descendants(response, 'a')[0].props.href, '#source-title');
+        } else if (!failedRefresh) {
+          descendants(response, 'button')[0].props.onClick();
+          assert.equal(events.at(-1), 'read a');
+        } else {
+          assert.equal(descendants(response, 'button')[0].props.children, 'Refresh initiative');
+        }
+      } finally { client.clear(); }
+    }
+  }
+});
+
+test('a late source save cannot replace a newer draft or reopen the saved source', async () => {
+  const client = new QueryClient();
+  try {
+    drafts.rememberRequirementSourceDraft(client, 'owner', 'w1', preview);
+    const newer = { ...preview, title: 'Fresh notes' };
+    const form = intake(client, async () => {
+      drafts.rememberRequirementSourceDraft(client, 'owner', 'w1', newer);
+      return { id: 'old', title: preview.title };
+    });
+    let revealed = false;
+    await submit(form, { onSaved: () => { revealed = true; } });
+    assert.equal(revealed, false);
+    assert.equal(feedback(form), undefined);
+    assert.deepEqual(drafts.readRequirementSourceDraft(client, 'owner', 'w1'), newer);
   } finally { client.clear(); }
 });

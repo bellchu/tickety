@@ -7,7 +7,7 @@ import { requirementTextBounds } from "@/lib/requirement-text";
 import { prepareRequirementSource } from "@/lib/requirement-source-import";
 import { requirementErrorMessage } from "@/lib/requirement-errors";
 import { captureRequirementDraftSave, readRequirementSourceDraft, rememberRequirementSourceDraft, type RequirementSourceDraft } from "@/lib/requirement-editor-cache";
-import { api } from "@/lib/api";
+import { api, APIError } from "@/lib/api";
 import type { SourceKind } from "@/lib/requirements-types";
 import { Button, ConfirmDialog } from "@/components/ui";
 import { RequirementInput } from "./BoundedText";
@@ -15,29 +15,45 @@ import { Field, inputStyle, panelStyle, kinds } from "./fields";
 
 interface SourceIntakeFormProps {
   workspaceId: string;
-  sourceCount: number;
+  sourceNames: ReadonlyMap<string, string>;
   unexploredCount: number;
   headingRef: Ref<HTMLHeadingElement>;
   onOpenChange: (open: boolean) => void;
   userId: string;
   open: boolean;
   pending: string;
-  onSave: (data: Parameters<typeof api.addRequirementSource>[1]) => Promise<boolean>;
+  onPendingChange: (saving: boolean) => void;
+  onSaved: (sourceId: string) => void;
+  onRead: (sourceId: string) => void;
+  onRefresh: () => Promise<unknown>;
+  refreshing: boolean;
+  refreshFailed: boolean;
 }
 
 const emptyDraft: RequirementSourceDraft = { title: "", kind: "document", content: "", warnings: [] };
 
 type Preview = { state: "idle" | "loading" | "ready" } | { state: "failed"; message: string };
 
+type SaveFeedback =
+  | { state: "saving" }
+  | { state: "error"; message: string }
+  | { state: "saved"; id: string; title: string; reused: boolean };
+
 export function SourceIntakeForm({
-  workspaceId, userId, sourceCount, unexploredCount, headingRef, open, onOpenChange, pending, onSave,
+  workspaceId, userId, sourceNames, unexploredCount, headingRef, open, onOpenChange, pending,
+  onPendingChange, onSaved, onRead, onRefresh, refreshing, refreshFailed,
 }: SourceIntakeFormProps) {
+  const sourceCount = sourceNames.size;
   const visible = sourceCount === 0 || open;
   const client = useQueryClient();
   const [draft, setDraft] = useState(() => readRequirementSourceDraft(client, userId, workspaceId) ?? emptyDraft);
   const [discarding, setDiscarding] = useState(false);
   const [replacement, setReplacement] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview>({ state: "idle" });
+  const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
+  const [refreshInterrupted, setRefreshInterrupted] = useState(false);
+  const feedbackPanel = useRef<HTMLDivElement>(null);
+  const announced = useRef<SaveFeedback | null>(null);
   const destination = useRef<"feedback" | "file" | null>(null);
   const { title, kind, content, warnings } = draft;
   const bounds = useMemo(() => requirementTextBounds(content, 100000), [content]);
@@ -59,6 +75,7 @@ export function SourceIntakeForm({
   function updateDraft(next: RequirementSourceDraft) {
     rememberRequirementSourceDraft(client, userId, workspaceId, next.title || next.content ? next : null);
     setDraft(next);
+    setFeedback(null);
     setPreview({ state: "idle" });
   }
 
@@ -74,6 +91,7 @@ export function SourceIntakeForm({
     rememberRequirementSourceDraft(client, userId, workspaceId, draft);
     const isCurrent = captureRequirementDraftSave(client, userId, workspaceId, "source");
     destination.current = "feedback";
+    setFeedback(null);
     setPreview({ state: "loading" });
     try {
       const result = await prepareRequirementSource(file, workspaceId, api);
@@ -92,6 +110,53 @@ export function SourceIntakeForm({
     }
     destination.current = null;
     setPreview({ state: "idle" });
+  }
+
+  async function refreshEvidence() {
+    setRefreshInterrupted(false);
+    try {
+      await onRefresh();
+    } catch {
+      setRefreshInterrupted(true);
+    }
+  }
+
+  async function saveSource() {
+    if (disabled || invalidTitle || !bounds.valid) return;
+    const isCurrent = captureRequirementDraftSave(client, userId, workspaceId, "source");
+    onPendingChange(true);
+    setFeedback({ state: "saving" });
+    try {
+      let saved: Awaited<ReturnType<typeof api.addRequirementSource>>;
+      try {
+        saved = await api.addRequirementSource(workspaceId, { title, kind, content });
+      } catch (caught) {
+        if (caught instanceof APIError && caught.status === 409) await refreshEvidence();
+        setFeedback(isCurrent() ? { state: "error", message: requirementErrorMessage(caught) } : null);
+        return;
+      }
+      if (isCurrent()) {
+        updateDraft(emptyDraft);
+        onOpenChange(false);
+        onSaved(saved.id);
+        setFeedback({ state: "saved", id: saved.id, title: saved.title, reused: Boolean(saved.reused) });
+      } else {
+        setFeedback(null);
+      }
+      await refreshEvidence();
+    } finally {
+      onPendingChange(false);
+    }
+  }
+
+  function feedbackRef(node: HTMLDivElement | null) {
+    feedbackPanel.current = node;
+    if (!node || !feedback || announced.current === feedback) return;
+    const first = feedback.state === "saving" || announced.current?.state !== "saving";
+    announced.current = feedback;
+    if (first) node.focus({ preventScroll: true });
+    else if (node.ownerDocument.activeElement !== node) return;
+    node.scrollIntoView({ block: "start" });
   }
 
   return <>
@@ -117,6 +182,35 @@ export function SourceIntakeForm({
         {visible ? "Hide form" : hasDraft ? "Resume draft" : "Add source"}
       </Button>}
     </div>
+    {feedback && <div
+      ref={feedbackRef}
+      role={feedback.state === "error" ? "alert" : "status"}
+      aria-atomic="true"
+      tabIndex={-1}
+      className={`scroll-mt-20 space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere] lg:scroll-mt-5 ${
+        feedback.state === "error" ? "border-rust-400/30 bg-rust-400/10 text-rust-600"
+          : feedback.state === "saving" ? "border-linen-400 bg-white text-ink-600"
+          : "border-moss-500/30 bg-moss-500/10 text-ink-700"
+      }`}
+    >
+      {feedback.state === "saving" && "Saving source…"}
+      {feedback.state === "error" && <>
+        <p>{feedback.message}</p>
+        {visible && <a href="#source-title" className="inline-flex min-h-11 items-center rounded-sm font-medium underline underline-offset-2 sm:min-h-8">Review draft</a>}
+      </>}
+      {feedback.state === "saved" && <>
+        <p className="font-medium">{feedback.reused ? "Already saved. Existing evidence reused." : "Source saved."}</p>
+        <p className="line-clamp-2">{feedback.title}</p>
+        {refreshing || pending === "source" ? <p>Refreshing evidence…</p>
+          : refreshFailed || refreshInterrupted || !sourceNames.has(feedback.id) ? <>
+            <p>Refresh to see the latest evidence. Do not submit again.</p>
+            <Button size="sm" variant="secondary" disabled={disabled} onClick={() => {
+              feedbackPanel.current?.focus({ preventScroll: true });
+              void refreshEvidence();
+            }}>Refresh initiative</Button>
+          </> : <Button size="sm" variant="secondary" onClick={() => onRead(feedback.id)}>Read saved source</Button>}
+      </>}
+    </div>}
     <div id="source-intake" hidden={!visible} className="space-y-4">
       {visible && <>
         <ConfirmDialog
@@ -144,12 +238,9 @@ export function SourceIntakeForm({
         <form
           aria-labelledby="source-intake-heading"
           className={`${panelStyle} space-y-4 [overflow-wrap:anywhere]`}
-          onSubmit={async event => {
+          onSubmit={event => {
             event.preventDefault();
-            if (disabled || !bounds.valid) return;
-            const isCurrent = captureRequirementDraftSave(client, userId, workspaceId, "source");
-            const saved = await onSave({ title, kind, content });
-            if (saved && isCurrent()) updateDraft(emptyDraft);
+            return saveSource();
           }}
         >
           <h2
@@ -203,6 +294,7 @@ export function SourceIntakeForm({
           <div className="space-y-1">
             <Field label="Source title">
               <RequirementInput
+                id="source-title"
                 disabled={disabled}
                 required
                 maxLength={200}
