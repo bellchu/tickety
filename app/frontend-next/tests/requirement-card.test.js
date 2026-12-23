@@ -76,3 +76,9 @@ test('only current, unblocked agreements offer creation and the pending action r
     }
   }
 });
+
+test('decision links can focus a requirement title with its reference as the description', () => {
+  const html = render(item);
+  assert.match(html, /<span id="requirement-reference-r1"[^>]*>REQ-001<\/span>/);
+  assert.match(html, /<h3 id="requirement-r1" aria-describedby="requirement-reference-r1" tabindex="-1"[^>]*>Receipt<\/h3>/i);
+});

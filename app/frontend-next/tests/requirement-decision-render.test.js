@@ -134,7 +134,8 @@ test('decision navigation distinguishes a known requirement, whole initiative an
     { ...decisions[0], id: 'global', requirement_id: null },
     { ...decisions[0], id: 'missing', requirement_id: 'removed' },
   ] });
-  assert.equal((html.match(/href="#requirement-list"/g) || []).length, 2);
+  assert.equal((html.match(/href="#requirement-list"/g) || []).length, 1);
+  assert.equal((html.match(/href="#requirement-r1"/g) || []).length, 1);
   assert.ok(html.includes('Find REQ-001'));
   assert.ok(html.includes('View initiative requirements'));
   assert.ok(html.includes('Requirement unavailable'));
@@ -177,7 +178,7 @@ test('recording an answer retains an actionable follow-up after the open questio
     const html = renderToStaticMarkup(tree);
     assert.ok(html.includes('Decision recorded. Check the affected requirements'));
     assert.ok(!html.includes('Business question 0'));
-    const link = descendants(tree, 'a').find(item => item.props.href === '#requirement-list');
+    const link = descendants(tree, 'a').find(item => item.props.href === '#requirement-r1');
     link.props.onClick();
     assert.deepEqual(targets, ['r1']);
   } finally { client.clear(); }

@@ -207,7 +207,15 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
 
   function affectedRequirementsLink(requirementId: string | null) {
     if (requirementId && !requirementNames.has(requirementId)) return null;
-    return <a href="#requirement-list" onClick={() => onFindRequirements(requirementId)} className="inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-clay-700 underline underline-offset-2 sm:min-h-8">{requirementId ? `Find ${requirementNames.get(requirementId)}` : "View initiative requirements"}</a>;
+    return (
+      <a
+        href={requirementId ? `#requirement-${encodeURIComponent(requirementId)}` : "#requirement-list"}
+        onClick={() => onFindRequirements(requirementId)}
+        className="inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-clay-700 underline underline-offset-2 sm:min-h-8"
+      >
+        {requirementId ? `Find ${requirementNames.get(requirementId)}` : "View initiative requirements"}
+      </a>
+    );
   }
   return <section
     id={open ? undefined : "business-decisions"}

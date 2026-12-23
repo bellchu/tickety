@@ -378,3 +378,35 @@ test('each register expansion starts on the first unseen match and never counts 
     }
   }
 });
+
+test('requirement and story links reveal the exact match in the smallest complete batch under both sort orders', () => {
+  const { requirementBatchSize, requirementDestination, requirementListKey, orderRequirements } = library;
+  const rows = Array.from({ length: 61 }, (_, index) => ({
+    ...item, id: 'id-' + index, reference: 'REQ-' + index, priority: ['must', 'could', 'should'][index % 3],
+    status: 'validated', story: { reference: 'US-' + index },
+  }));
+  const mentions = rows.map(row => row.reference + ' ' + row.story.reference).join(' ');
+  for (const row of rows) row.evidence_quote = mentions;
+  for (const order of ['recorded', 'priority']) {
+    const sorted = orderRequirements(rows, order);
+    for (const target of ['requirement', 'story']) {
+      const filter = target === 'story' ? 'delivery' : 'all';
+      sorted.forEach((row, index) => {
+        const search = target === 'story' ? row.story.reference : row.reference;
+        const destination = requirementDestination(detail(rows), row.id, order, target);
+        assert.deepEqual(destination.filters, { search, filter, sourceFilter: '' });
+        assert.equal(destination.window.key, requirementListKey(search, filter, order, ''));
+        const { limit } = destination.window;
+        assert.equal(limit % requirementBatchSize, 0);
+        assert.ok(index < limit && index >= limit - requirementBatchSize);
+        assert.ok(sorted.slice(0, limit).includes(row));
+      });
+    }
+  }
+  assert.equal(rows[0].id, 'id-0');
+  assert.equal(requirementDestination(detail(rows), 'missing', 'priority', 'requirement'), null);
+  assert.equal(requirementDestination(detail([item]), item.id, 'recorded', 'story'), null);
+  const deferred = { ...rows[0], priority: 'wont' };
+  assert.equal(requirementDestination(detail([deferred]), deferred.id, 'recorded', 'story'), null);
+  assert.equal(requirementDestination(detail([deferred]), deferred.id, 'recorded', 'requirement').filters.filter, 'all');
+});

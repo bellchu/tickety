@@ -31,7 +31,7 @@ import { EvidenceFilters, allEvidence, RequirementFilters, allRequirements, focu
 import { RequirementForm, useRequirementFormNavigation } from "@/components/requirements/RequirementForm";
 import { StoryResult, useStoryCreation } from "@/components/requirements/StoryCreation";
 import { RequirementCard } from "@/components/requirements/RequirementCard";
-import { requirementRequestTypeLabels, filterSources, orderRequirements, type RequirementOrder, reviewUnavailableReason, sourceRequirementCounts, blockedRequirementIds, filterRequirements, workspaceFocus } from "@/lib/requirement-workspace";
+import { requirementRequestTypeLabels, filterSources, orderRequirements, requirementBatchSize, requirementDestination, requirementListKey, type RequirementOrder, reviewUnavailableReason, sourceRequirementCounts, blockedRequirementIds, filterRequirements, workspaceFocus } from "@/lib/requirement-workspace";
 import { api, APIError } from "@/lib/api";
 import type { BusinessRequirement, RequirementAssistance, RequirementDraft, RequirementPriority, RequirementWorkspaceDetail } from "@/lib/requirements-types";
 import { Button, ConfirmDialog } from "@/components/ui";
@@ -149,7 +149,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const sourceViewing = sourceView?.id ?? "";
   const nextRequirement = useRef<string | null>(null);
   const nextStory = useRef<string | null>(null);
-  const [listWindow, setListWindow] = useState({ key: "", limit: 20 });
+  const [listWindow, setListWindow] = useState({ key: "", limit: requirementBatchSize });
   const [order, setOrder] = useState<RequirementOrder>("recorded");
   const [filters, setFilters] = useState(allRequirements);
   const { filter, search, sourceFilter } = filters;
@@ -189,14 +189,14 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     sourceNames: new Map(detail.sources.map(item => [item.id, item.title])),
   } : null, [detail]);
   const visibleItems = useMemo(() => detail ? orderRequirements(filterRequirements(detail.requirements, search, filter, detail.decisions, sourceFilter), order) : [], [detail, search, filter, order, sourceFilter]);
-  const listKey = JSON.stringify([search, filter, order, sourceFilter]);
-  const visibleLimit = listWindow.key === listKey ? listWindow.limit : 20;
+  const listKey = requirementListKey(search, filter, order, sourceFilter);
+  const visibleLimit = listWindow.key === listKey ? listWindow.limit : requirementBatchSize;
   const displayedItems = visibleItems.slice(0, visibleLimit);
-  const remaining = Math.min(20, visibleItems.length - displayedItems.length);
+  const remaining = Math.min(requirementBatchSize, visibleItems.length - displayedItems.length);
 
   function showMore() {
     nextRequirement.current = visibleItems[displayedItems.length]?.id ?? null;
-    setListWindow({ key: listKey, limit: visibleLimit + 20 });
+    setListWindow({ key: listKey, limit: visibleLimit + requirementBatchSize });
   }
 
   const unexploredSourceCount = useMemo(() => filterSources(detail?.sources || [], "", "", "unreviewed", sourceCounts).length, [detail?.sources, sourceCounts]);
@@ -383,16 +383,23 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const creatingSuggestion = request?.origin === "suggestion";
   const focusDisabled = Boolean(pending) || ((focus.action === "export" || focus.action === "story") && !canDeliverSnapshot);
 
+  function findRequirements(requirementId: string | null) {
+    const destination = requirementId && detail ? requirementDestination(detail, requirementId, order, "requirement") : null;
+    nextRequirement.current = destination ? requirementId : null;
+    setListWindow(destination?.window ?? { key: "", limit: requirementBatchSize });
+    setFilters(destination?.filters ?? allRequirements);
+  }
+
   function viewStory() {
     if (!result?.story || !detail || !canDeliverSnapshot) return;
+    if (!displayedItems.some(row => row.id === result.id)) {
+      const destination = requirementDestination(detail, result.id, order, "story");
+      if (!destination) return;
+      setListWindow(destination.window);
+      setFilters(destination.filters);
+    }
     creation.dismiss();
     nextStory.current = result.id;
-    if (!displayedItems.some(row => row.id === result.id)) {
-      const search = result.story;
-      const matches = filterRequirements(detail.requirements, search, "delivery", detail.decisions);
-      setListWindow({ key: JSON.stringify([search, "delivery", order, ""]), limit: Math.max(20, matches.length) });
-      setFilters({ ...allRequirements, filter: "delivery", search });
-    }
   }
 
   const storyResult = result && <StoryResult result={result} resultRef={creation.resultRef}
@@ -452,10 +459,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
       onToggle={() => setDecisionsOpen(!decisionsOpen)}
       seed={questionSeed}
       onSeedUsed={() => setQuestionSeed(null)}
-      onFindRequirements={requirementId => setFilters({
-        ...allRequirements,
-        search: detail.requirements.find(item => item.id === requirementId)?.reference || "",
-      })}
+      onFindRequirements={findRequirements}
     />
     <ErrorMessage error={error} />{notice && <p role="status" className="text-sm text-moss-700">{notice}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
@@ -688,7 +692,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           onCopyPending={copying => setActionPending("copy", copying)}
           onRefine={trigger => analyze(row, "story", trigger)}
         />)}
-        {visibleItems.length > 20 && <div className="flex flex-wrap items-center justify-between gap-3">
+        {visibleItems.length > requirementBatchSize && <div className="flex flex-wrap items-center justify-between gap-3">
           <p role="status" className="text-xs text-ink-500">Showing {displayedItems.length} of {visibleItems.length} matching requirements. Search and filters cover all saved work.</p>
           {remaining > 0 && <Button variant="secondary" onClick={showMore}>Show {remaining} more {remaining === 1 ? "requirement" : "requirements"}</Button>}
         </div>}

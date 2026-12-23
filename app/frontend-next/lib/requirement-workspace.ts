@@ -179,6 +179,27 @@ export function orderRequirements(items: BusinessRequirement[], order: Requireme
   return order === "priority" ? [...items].sort((left, right) => priorityOrder[left.priority] - priorityOrder[right.priority]) : items;
 }
 
+export const requirementBatchSize = 20;
+
+export function requirementListKey(search: string, filter: RequirementFilter, order: RequirementOrder, sourceFilter: string) {
+  return JSON.stringify([search, filter, order, sourceFilter]);
+}
+
+export function requirementDestination(detail: RequirementWorkspaceDetail, id: string, order: RequirementOrder, target: "requirement" | "story") {
+  const item = detail.requirements.find(row => row.id === id);
+  const search = target === "story" ? item?.story?.reference : item?.reference;
+  if (!search) return null;
+  const filter = target === "story" ? "delivery" : "all";
+  const matches = orderRequirements(filterRequirements(detail.requirements, search, filter, detail.decisions), order);
+  const index = matches.findIndex(row => row.id === id);
+  if (index < 0) return null;
+  const limit = (Math.floor(index / requirementBatchSize) + 1) * requirementBatchSize;
+  return {
+    filters: { search, filter, sourceFilter: "" } as const,
+    window: { key: requirementListKey(search, filter, order, ""), limit },
+  };
+}
+
 /** AI findings remain actionable only for the exact saved snapshots reviewed. */
 export function requirementSnapshotsCurrent(
   snapshots: { id: string; revision: number }[],
