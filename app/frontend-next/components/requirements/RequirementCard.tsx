@@ -1,6 +1,6 @@
 "use client";
 
-import type { RefCallback } from "react";
+import type { ReactNode, RefCallback } from "react";
 import { StoryCopy } from "./StoryCopy";
 import { priorities } from "./fields";
 import { CheckCircle2, Sparkles } from "lucide-react";
@@ -9,15 +9,15 @@ import { formatLocalDateTime } from "@/lib/date-time";
 import type { BusinessRequirement } from "@/lib/requirements-types";
 
 export function RequirementCard({
-  item, titleRef, sourceTitle, canAI, canCopyStory, busy, pending, blocked,
-  onDecisions, onEvidence, onEdit, onReview, onHistory, onSignOff, onCreateStory, storyText, snapshot, onCopyPending, onRefine,
+  item, titleRef, sourceTitle, canAI, canDeliver, busy, pending, blocked,
+  onDecisions, onEvidence, onEdit, onReview, onHistory, onSignOff, onCreateStory, creatingStory, storyResult, storyRef, storyText, snapshot, onCopyPending, onRefine,
 }: {
   item: BusinessRequirement;
   titleRef?: RefCallback<HTMLHeadingElement>;
   blocked: boolean;
   sourceTitle: string;
   canAI: boolean;
-  canCopyStory: boolean;
+  canDeliver: boolean;
   busy: boolean;
   pending: string;
   onDecisions: () => void;
@@ -26,7 +26,10 @@ export function RequirementCard({
   onHistory: (trigger: HTMLButtonElement) => void;
   onReview: (trigger: HTMLButtonElement) => void;
   onSignOff: () => void;
-  onCreateStory: () => void;
+  onCreateStory: (trigger: HTMLButtonElement) => void;
+  creatingStory: boolean;
+  storyResult?: ReactNode;
+  storyRef?: RefCallback<HTMLElement>;
   storyText: () => string;
   snapshot: number;
   onCopyPending: (pending: boolean) => void;
@@ -46,13 +49,13 @@ export function RequirementCard({
         <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-500">{item.action || "The required capability still needs to be clarified."}</p>
         <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-600"><strong className="font-medium">Business outcome:</strong> {item.benefit || "The expected business outcome still needs to be agreed."}</p>
         <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-400">
-          <span>{item.actor || "Stakeholder to confirm"}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{item.actor || "Stakeholder to confirm"}</span>
           <span>{priorities[item.priority]}</span>
           <span className="min-w-0 [overflow-wrap:anywhere]">{sourceTitle}</span>
         </div>
         {deferred && <p className="text-sm text-ink-500">Preserved for future consideration. Change the priority to bring this requirement back into delivery scope.</p>}
         {!deferred && needsClarity && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-          <p className="font-medium">Questions to resolve</p>{blocked && <p className="mt-1">Resolve the linked blocking questions in the decision log before sign-off.</p>}
+          <p className="font-medium">Questions to resolve</p>{blocked && <p className="mt-1">Resolve the linked blocking questions in the decision log before {item.status === "validated" ? "creating a story" : "sign-off"}.</p>}
           <ul className="mt-1 list-disc space-y-1 pl-5">{item.quality_issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
         </div>}
         <details className="text-sm">
@@ -72,12 +75,20 @@ export function RequirementCard({
           {!deferred && (item.status === "draft" ? (
             <Button size="sm" leadingIcon={<CheckCircle2 size={14} />} disabled={busy || needsClarity} onClick={onSignOff}>Sign off</Button>
           ) : !item.story && (
-            <Button size="sm" pending={pending === item.id} disabled={busy} onClick={onCreateStory}>Create user story</Button>
+            <Button
+              size="sm"
+              aria-label={`${creatingStory ? "Creating user story" : "Create user story"} · ${item.reference}`}
+              aria-busy={creatingStory}
+              aria-disabled={!canDeliver || blocked || creatingStory}
+              disabled={!creatingStory && (!canDeliver || blocked)}
+              onClick={canDeliver && !blocked && !creatingStory ? event => onCreateStory(event.currentTarget) : undefined}
+            >{creatingStory ? "Creating user story…" : "Create user story"}</Button>
           ))}
         </div>
+        {storyResult}
       </div>
       {!deferred && item.story && <details className="border-t border-linen-400 bg-linen-50 px-5 py-4" open>
-        <summary className="cursor-pointer text-sm font-semibold text-ink-700">{item.story.reference} · User story</summary>
+        <summary ref={storyRef} className="scroll-mt-20 cursor-pointer rounded-sm text-sm font-semibold text-ink-700 lg:scroll-mt-5">{item.story.reference} · User story</summary>
         <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-ink-600">{item.story.statement}</p>
         <p className="mt-2 text-xs text-ink-500">Based on {item.story.requirement_reference} · Signed-off revision {item.story.validated_revision}</p>
         <details className="mt-3 text-sm">
@@ -87,7 +98,7 @@ export function RequirementCard({
         <StoryCopy
           reference={item.story.reference}
           snapshot={snapshot}
-          enabled={!busy && canCopyStory}
+          enabled={!busy && canDeliver}
           getText={storyText}
           onPendingChange={onCopyPending}
         >

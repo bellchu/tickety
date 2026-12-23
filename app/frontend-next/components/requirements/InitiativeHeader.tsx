@@ -54,7 +54,7 @@ export function InitiativeHeader({ detail, deliveryReady, error, fetching, savin
   const count = detail?.requirements.length ?? 0;
   const failure = error && !fetching ? loadError(error) : null;
   const feedback = fetching ? "Refreshing saved work… Your unsaved drafts are kept."
-    : failure ? `Showing previously loaded work. Refresh before exporting or copying stories. ${failure}` : null;
+    : failure ? `Showing previously loaded work. Refresh before exporting, creating or copying stories. ${failure}` : null;
 
   function refreshRef(button: HTMLButtonElement | null) {
     if (!button || fetching || !refreshRequested.current) return;

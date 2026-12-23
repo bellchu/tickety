@@ -18,7 +18,7 @@ const { RequirementCard } = loadComponentTs('requirements/RequirementCard.tsx', 
   '@/lib/date-time': { formatLocalDateTime: String },
 });
 const item = { id: 'r1', reference: 'REQ-001', title: 'Receipt', action: 'Confirm receipt', benefit: 'Track intake', actor: 'Analyst', priority: 'must', status: 'validated', quality_issues: [], evidence_quote: 'Confirm receipt.', acceptance_criteria: ['Current requirement criterion'], story: { reference: 'US-001', requirement_reference: 'REQ-001', validated_revision: 2, statement: 'As an analyst, I want a receipt.', acceptance_criteria: ['Delivery acceptance snapshot'] } };
-const render = (row, canCopyStory = true) => renderToStaticMarkup(React.createElement(RequirementCard, { item: row, canCopyStory, sourceTitle: 'SOP', canAI: false, busy: false, pending: '', blocked: false }));
+const render = (row, canDeliver = true) => renderToStaticMarkup(React.createElement(RequirementCard, { item: row, canDeliver, sourceTitle: 'SOP', canAI: false, busy: false, pending: '', blocked: false }));
 test('delivery card shows the story acceptance snapshot and its signed-off revision', () => {
   const html = render(item);
   assert.ok(html.includes('Acceptance criteria for delivery'));
@@ -51,4 +51,28 @@ test('AI actions identify their requirement and pass the exact opener to review 
   assert.deepEqual(actions.map(action => action.props['aria-label']), ['Get AI perspective · REQ-001', 'Explore another wording · REQ-001']);
   actions.forEach(action => action.props.onClick({ currentTarget: action }));
   assert.deepEqual(triggers, actions);
+});
+
+test('only current, unblocked agreements offer creation and the pending action retains its focus target', () => {
+  const { descendants } = require('./helpers/react-tree');
+  for (const blocked of [true, false]) {
+    for (const canDeliver of [true, false]) {
+      for (const creatingStory of [true, false]) {
+        const triggers = [];
+        const card = RequirementCard({
+          item: { ...item, story: null }, canDeliver, blocked, creatingStory,
+          onCreateStory: trigger => triggers.push(trigger),
+        });
+        const action = descendants(card, 'div').flatMap(node => React.Children.toArray(node.props.children))
+          .find(child => child.props?.['aria-label']?.includes('user story')).props;
+        const enabled = canDeliver && !blocked && !creatingStory;
+        assert.equal(action.disabled, !enabled && !creatingStory);
+        assert.equal(action['aria-disabled'], !enabled);
+        assert.equal(action['aria-busy'], creatingStory);
+        assert.match(action['aria-label'], /user story · REQ-001/);
+        action.onClick?.({ currentTarget: 'create' });
+        assert.deepEqual(triggers, enabled ? ['create'] : []);
+      }
+    }
+  }
 });

@@ -29,6 +29,7 @@ import { AIRequirementReview, useRequirementReview } from "@/components/requirem
 import { AcceptanceCriteriaEditor } from "@/components/requirements/AcceptanceCriteriaEditor";
 import { EvidenceFilters, allEvidence, RequirementFilters, allRequirements, focusFilter } from "@/components/requirements/RequirementFilters";
 import { RequirementForm, useRequirementFormNavigation } from "@/components/requirements/RequirementForm";
+import { StoryResult, useStoryCreation } from "@/components/requirements/StoryCreation";
 import { RequirementCard } from "@/components/requirements/RequirementCard";
 import { requirementRequestTypeLabels, filterSources, orderRequirements, type RequirementOrder, reviewUnavailableReason, sourceRequirementCounts, blockedRequirementIds, filterRequirements, workspaceFocus } from "@/lib/requirement-workspace";
 import { api, APIError } from "@/lib/api";
@@ -147,6 +148,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const [sourceView, setSourceView] = useState<{ id: string; focus?: { quote: string; reference: string } }>();
   const sourceViewing = sourceView?.id ?? "";
   const nextRequirement = useRef<string | null>(null);
+  const nextStory = useRef<string | null>(null);
   const [listWindow, setListWindow] = useState({ key: "", limit: 20 });
   const [order, setOrder] = useState<RequirementOrder>("recorded");
   const [filters, setFilters] = useState(allRequirements);
@@ -167,7 +169,8 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const gathering = useEvidenceExploration(id);
   const analysis = useRequirementReview(id, () => query.refetch({ throwOnError: false }));
   const assistance = analysis.review;
-  const pending = operationPending || gathering.pending || analysis.pending || (decisionPending ? "decision" : "");
+  const creation = useStoryCreation(id, query.dataUpdatedAt, refreshSavedWorkspace);
+  const pending = operationPending || (creation.request ? "story" : "") || gathering.pending || analysis.pending || (decisionPending ? "decision" : "");
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState(restored ? "Unsaved work restored in this tab. Review it before saving." : "");
   const [reviewing, setReviewing] = useState<BusinessRequirement | null>(restored?.reviewing || null);
@@ -368,7 +371,34 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     setDecisionsOpen(true);
   }
 
-  function followFocus() {
+  function createStory(item: BusinessRequirement, origin: "card" | "suggestion", trigger: HTMLButtonElement) {
+    if (!canDeliverSnapshot || blockedIds.has(item.id)) return;
+    setError(null);
+    setNotice("");
+    void creation.create(item, origin, trigger);
+  }
+
+  const { result, request } = creation;
+  const inCard = result?.origin === "card" && displayedItems.some(row => row.id === result.id);
+  const creatingSuggestion = request?.origin === "suggestion";
+  const focusDisabled = Boolean(pending) || ((focus.action === "export" || focus.action === "story") && !canDeliverSnapshot);
+
+  function viewStory() {
+    if (!result?.story || !detail || !canDeliverSnapshot) return;
+    creation.dismiss();
+    nextStory.current = result.id;
+    if (!displayedItems.some(row => row.id === result.id)) {
+      const search = result.story;
+      const matches = filterRequirements(detail.requirements, search, "delivery", detail.decisions);
+      setListWindow({ key: JSON.stringify([search, "delivery", order, ""]), limit: Math.max(20, matches.length) });
+      setFilters({ ...allRequirements, filter: "delivery", search });
+    }
+  }
+
+  const storyResult = result && <StoryResult result={result} resultRef={creation.resultRef}
+    onView={!inCard && canDeliverSnapshot ? viewStory : undefined} />;
+
+  function followFocus(trigger: HTMLButtonElement) {
     if (focus.action === "decisions") openDecisions("", focus.decisionId);
     else if (focus.action === "source") {
       sourceHeading.current?.focus({ preventScroll: true });
@@ -382,7 +412,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     else if (focus.action === "review") signOff(focus.item);
     else if (focus.action === "capture") switchEditor(() => edit());
     else if (focus.action === "gather") jumpToSource(focus.sourceId);
-    else if (focus.action === "story") void save(focus.item.id, () => api.createRequirementStory(id, focus.item));
+    else if (focus.action === "story") createStory(focus.item, "suggestion", trigger);
     else exportCurrentBrief();
   }
 
@@ -400,8 +430,12 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     />
     <section className="flex flex-col gap-5 rounded-xl border border-clay-300/40 bg-gradient-to-r from-[#06243A] to-[#103E50] p-5 text-white sm:flex-row sm:items-center sm:justify-between" aria-label="Suggested focus">
       <div className="min-w-0 max-w-2xl [overflow-wrap:anywhere]"><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-200">Worth your attention</p><h2 className="mt-2 text-lg font-medium">{focus.title}</h2><p className="mt-2 line-clamp-5 text-sm leading-6 text-slate-200">{focus.reason}</p></div>
-      <Button className="shrink-0" variant="secondary" trailingIcon={<ArrowUpRight size={15} />} disabled={Boolean(pending) || (focus.action === "export" && !canDeliverSnapshot)} onClick={followFocus}>{focus.label}</Button>
+      <Button className="shrink-0" variant="secondary" trailingIcon={<ArrowUpRight size={15} />}
+        disabled={focusDisabled && !creatingSuggestion} aria-disabled={focusDisabled} aria-busy={creatingSuggestion}
+        onClick={focusDisabled ? undefined : event => followFocus(event.currentTarget)}
+      >{creatingSuggestion ? `Creating story for ${request.reference}…` : focus.label}</Button>
     </section>
+    {result?.origin === "suggestion" && storyResult}
     <DecisionLog
       workspaceId={id}
       userId={userId}
@@ -624,8 +658,9 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
         <div className="flex gap-2"><Button type="submit" pending={pending === "requirement"} disabled={Boolean(pending) || editOutdated || source.isError || !evidenceBounds.valid || Boolean(parsedCriteria.issue)}>Save draft</Button><Button variant="ghost" disabled={Boolean(pending)} onClick={() => cancelEditor(() => setShowForm(false))}>Cancel</Button></div>
       </RequirementForm>}
 
+        {result?.origin === "card" && !inCard && storyResult}
         {visibleItems.length === 0 && <div className={`${panelStyle} py-10 text-center`}><FileText className="mx-auto text-ink-300" /><h3 className="mt-3 font-semibold">{detail.requirements.length ? "No requirements match this view" : "Give the business need a clear shape"}</h3><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-ink-500">{detail.requirements.length ? "Try a different search or show all work." : "Explore your material, capture an outcome, or start with a question. Your evidence and decisions will stay connected here."}</p>{detail.requirements.length > 0 && <Button className="mt-4" variant="secondary" onClick={() => { setFilters(allRequirements); focusFilter(requirementSearch.current); }}>Show all requirements</Button>}</div>}
-        {displayedItems.map(row => <RequirementCard key={row.id} item={row} blocked={blockedIds.has(row.id)} sourceTitle={sourceNames.get(row.source_id) || "Source unavailable"} canAI={canAI} canCopyStory={canDeliverSnapshot} busy={Boolean(pending)} pending={pending}
+        {displayedItems.map(row => <RequirementCard key={row.id} item={row} blocked={blockedIds.has(row.id)} sourceTitle={sourceNames.get(row.source_id) || "Source unavailable"} canAI={canAI} canDeliver={canDeliverSnapshot} busy={Boolean(pending)} pending={pending}
           titleRef={title => {
             if (!title || nextRequirement.current !== row.id) return;
             nextRequirement.current = null;
@@ -638,7 +673,16 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           onHistory={trigger => openHistory(row.id, trigger)}
           onReview={trigger => analyze(row, "review", trigger)}
           onSignOff={() => signOff(row)}
-          onCreateStory={() => save(row.id, () => api.createRequirementStory(id, row))}
+          creatingStory={request?.origin === "card" && request.id === row.id}
+          onCreateStory={trigger => createStory(row, "card", trigger)}
+          storyResult={inCard && result.id === row.id ? storyResult : null}
+          storyRef={summary => {
+            if (!summary || nextStory.current !== row.id) return;
+            nextStory.current = null;
+            if (summary.parentElement instanceof HTMLDetailsElement) summary.parentElement.open = true;
+            summary.focus({ preventScroll: true });
+            summary.scrollIntoView({ block: "start" });
+          }}
           snapshot={query.dataUpdatedAt}
           storyText={() => requirementStoryText(detail, row)}
           onCopyPending={copying => setActionPending("copy", copying)}
