@@ -10,11 +10,12 @@ import { parseRequirementCriteria } from "@/lib/requirement-criteria";
 import { requirementErrorMessage } from "@/lib/requirement-errors";
 
 import { Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
-import { InitiativeResults } from "@/components/requirements/InitiativeResults";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ClipboardList, Download, FileText, Plus, Sparkles, ArrowUpRight } from "lucide-react";
+import { ClipboardList, FileText, Plus, Sparkles, ArrowUpRight } from "lucide-react";
 import { requirementBriefFilename, requirementBrief, requirementStoryText } from "@/lib/requirement-export";
+import { InitiativeHeader } from "@/components/requirements/InitiativeHeader";
+import { InitiativeResults } from "@/components/requirements/InitiativeResults";
 import { RequirementHistoryPanel } from "@/components/requirements/RequirementHistoryPanel";
 import { CrossReviewPanel } from "@/components/requirements/CrossReviewPanel";
 import { SourceExplorer } from "@/components/requirements/SourceExplorer";
@@ -277,18 +278,28 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     return Boolean(saved);
   }
 
+  const canDeliverSnapshot = Boolean(detail) && !pending && !query.isFetching && !query.isError;
+  function exportCurrentBrief() {
+    if (detail && canDeliverSnapshot) exportBrief(detail);
+  }
 
-  if (!detail || !overview) return <PageFrame><Button variant="ghost" onClick={onBack}>Back to initiatives</Button><ErrorMessage error={query.error} />{query.isPending ? <p role="status">Loading initiative…</p> : <Button onClick={() => query.refetch()}>Retry</Button>}</PageFrame>;
-  const { focus, blockedIds, questions, deliveryReady, sourceNames } = overview;
+  const header = <InitiativeHeader
+    detail={detail}
+    deliveryReady={overview?.deliveryReady ?? 0}
+    error={query.error}
+    fetching={query.isFetching}
+    saving={Boolean(pending)}
+    onBack={onBack}
+    onRefresh={() => void query.refetch()}
+    onExport={canDeliverSnapshot ? exportCurrentBrief : undefined}
+  />;
+  if (!detail || !overview) return <PageFrame>{header}</PageFrame>;
+  const { focus, blockedIds, questions, sourceNames } = overview;
   const currentEdit = editing ? detail.requirements.find(item => item.id === editing.id) : undefined;
   const editOutdated = Boolean(editing && (!currentEdit || currentEdit.revision !== editing.revision));
   const currentReview = reviewing ? detail.requirements.find(item => item.id === reviewing.id) : undefined;
   const reviewIssue = reviewing ? reviewUnavailableReason(reviewing, currentReview, blockedIds.has(reviewing.id)) : null;
 
-  const canDeliverSnapshot = !pending && !query.isFetching && !query.isError;
-  function exportCurrentBrief() {
-    if (canDeliverSnapshot) exportBrief(detail!);
-  }
   function followFocus() {
     if (focus.action === "decisions") { setDecisionScope(""); setDecisionRequest({ id: focus.decisionId }); setDecisionsOpen(true); }
     else if (focus.action === "source") setSourceFormOpen(true);
@@ -302,19 +313,14 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   }
 
   return <PageFrame width="wide">
+    {header}
     <ConfirmDialog open={Boolean(transition)} onOpenChange={open => { if (!open) setTransition(null); }} title="Discard unsaved changes?" description="Your current requirement edits or sign-off note have not been saved. Keep editing, or discard them to continue." cancelLabel="Keep editing" confirmLabel="Discard and continue" destructive onConfirm={() => { const action = transition; setTransition(null); action?.(); }} />
-    <Button variant="ghost" leadingIcon={<ArrowLeft size={16} />} onClick={onBack}>All initiatives</Button>
-    <PageHeader eyebrow="Business workspace" title={detail.workspace.title} description={detail.workspace.objective}
-      meta={`${requirementRequestTypeLabels[detail.workspace.request_type]} · ${detail.requirements.length} requirements · ${deliveryReady} delivery ready`}
-      actions={<><Button variant="ghost" pending={query.isFetching} disabled={Boolean(pending) || query.isFetching} onClick={() => query.refetch()}>Refresh</Button><Button variant="secondary" disabled={!canDeliverSnapshot} leadingIcon={<Download size={16} />} onClick={exportCurrentBrief}>Export BRD</Button></>} />
     <section className="flex flex-col gap-5 rounded-xl border border-clay-300/40 bg-gradient-to-r from-[#06243A] to-[#103E50] p-5 text-white sm:flex-row sm:items-center sm:justify-between" aria-label="Suggested focus">
       <div className="max-w-2xl"><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-200">Worth your attention</p><h2 className="mt-2 text-lg font-medium">{focus.title}</h2><p className="mt-2 text-sm leading-6 text-slate-200">{focus.reason}</p></div>
       <Button className="shrink-0" variant="secondary" trailingIcon={<ArrowUpRight size={15} />} disabled={Boolean(pending) || (focus.action === "export" && !canDeliverSnapshot)} onClick={followFocus}>{focus.label}</Button>
     </section>
     <DecisionLog decisionRequest={decisionRequest} onFindRequirements={requirementId => { setFilter("all"); setSourceFilter(""); setSearch(detail.requirements.find(item => item.id === requirementId)?.reference || ""); }} pending={Boolean(pending)} onPendingChange={setDecisionPending} scope={decisionScope} onScopeChange={setDecisionScope} workspaceId={id} userId={userId} requirements={detail.requirements} decisions={detail.decisions || []} open={decisionsOpen} onToggle={() => setDecisionsOpen(!decisionsOpen)} seed={questionSeed} onSeedUsed={() => setQuestionSeed(null)} onSaved={refreshSavedWorkspace} />
-    {query.isFetching && <p role="status" className="text-sm text-ink-500">Refreshing saved work… Your unsaved drafts are kept.</p>}
-    {query.isError && <p role="status" className="text-sm text-amber-800">Showing previously loaded work. Refresh successfully before exporting the brief or copying stories.</p>}
-    <ErrorMessage error={error || query.error} />{notice && <p role="status" className="text-sm text-moss-700">{notice}</p>}
+    <ErrorMessage error={error} />{notice && <p role="status" className="text-sm text-moss-700">{notice}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
       <aside className="min-w-0 space-y-4" aria-label="Business context">
         <div className="flex items-center justify-between"><div><h2 className="font-semibold text-ink-700">Context & evidence</h2><p className="mt-1 text-xs text-ink-400">{detail.sources.length} sources · {unexploredSourceCount} awaiting exploration</p></div><Button className="shrink-0 whitespace-nowrap" variant="ghost" size="sm" leadingIcon={<Plus size={14} />} onClick={() => setSourceFormOpen(!sourceFormOpen)}>Add</Button></div>
