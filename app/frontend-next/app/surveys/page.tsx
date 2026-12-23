@@ -5,7 +5,7 @@ import { useDebounce } from "use-debounce";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, MessageSquareHeart, Send, Star } from "lucide-react";
 import { Alert, Badge, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
-import { SearchField } from "@/components/ui/SearchField";
+import { TicketSearchField } from "@/components/ticket/TicketSearchField";
 import { api } from "@/lib/api";
 import { surveySelection } from "@/lib/survey-selection";
 import { ticketSearchState } from "@/lib/ticket-search";
@@ -184,20 +184,16 @@ function SendSurveyDialog({
         )}
         {!dependenciesLoading && !dependenciesError && activeTemplates.length === 0 && <Alert variant="warning" title="No active survey template">Restore or activate a feedback prompt before sending.</Alert>}
         {!dependenciesLoading && !dependenciesError && !emailConfigured && <Alert variant="warning" title="Email delivery is not configured">Configure SendGrid before sending a survey.</Alert>}
-        <SearchField
+        <TicketSearchField
           label="Find a resolved ticket"
-          showLabel
-          clearLabel="Clear ticket search"
           placeholder="Search subject, ticket ID, or requester"
           value={ticketSearch}
           error={search.error}
           onChange={(value) => { setTicketId(""); setTicketSearch(value); }}
+          failed={ticketError}
+          retrying={ticketsQuery.isFetching}
+          onRetry={() => void ticketsQuery.refetch()}
         />
-        {ticketError && (
-          <Alert variant="danger" title="Tickets unavailable" action={<Button size="sm" variant="ghost" onClick={() => void ticketsQuery.refetch()} pending={ticketsQuery.isFetching} pendingLabel="Retrying…">Retry tickets</Button>}>
-            Try another search or retry this one.
-          </Alert>
-        )}
         <div>
           <label className="block">
             <span className="text-sm font-medium text-ink-700">Ticket <span className="text-semantic-danger" aria-hidden="true">*</span></span>

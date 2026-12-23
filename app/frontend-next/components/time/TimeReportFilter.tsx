@@ -29,6 +29,10 @@ export function TimeReportFilter({
   const statusId = useId();
   const selected = tickets.find(ticket => ticket.id === value);
   const outsideFilter = recorded && value && value !== recorded.ticket_id;
+  const retry = () => {
+    selectRef.current?.focus();
+    onRetry();
+  };
 
   return (
     <div className="space-y-3">
@@ -80,7 +84,7 @@ export function TimeReportFilter({
         </div>
       </div>
       {failed && (
-        <Alert variant="warning" title="Recent tickets unavailable" action={<Button size="sm" variant="secondary" onClick={onRetry} pending={retrying} pendingLabel="Retrying…">Retry tickets</Button>}>
+        <Alert variant="warning" title="Recent tickets unavailable" action={<Button size="sm" variant="secondary" onClick={retry} pending={retrying} pendingLabel="Retrying…">Retry tickets</Button>}>
           The current report filter is unchanged.
         </Alert>
       )}

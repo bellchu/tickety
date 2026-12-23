@@ -9,7 +9,7 @@ import { TimeEntryList } from "@/components/time/TimeEntryList";
 import { TimeEntryActions } from "@/components/time/TimeEntryActions";
 import { TimeSaveReview } from "@/components/time/TimeSaveReview";
 import { TimeReportFilter } from "@/components/time/TimeReportFilter";
-import { SearchField } from "@/components/ui/SearchField";
+import { TicketSearchField } from "@/components/ticket/TicketSearchField";
 import { api, APIError } from "@/lib/api";
 import { ticketSearchState } from "@/lib/ticket-search";
 import { formatDuration, matchesTimeEntry, refreshTimeReports, timeEntryDraft, timeEntryPageKey, timeEntryPagination, timeReportKey, timeSummaryMetrics, type TimeEntryInput } from "@/lib/time-entry";
@@ -348,20 +348,16 @@ function LogTimeDialog({ initialTicketId, review, onClose, onSubmit, pending, er
     >
       <fieldset disabled={pending} className="min-w-0 space-y-2 sm:space-y-4">
         {error && <Alert ref={focusRejection} tabIndex={-1} density="compact" variant="danger" title="Time entry rejected">{error.message}</Alert>}
-        <SearchField
+        <TicketSearchField
           label="Find ticket"
-          showLabel
-          clearLabel="Clear ticket search"
           placeholder="ID, subject or requester"
           value={ticketSearch}
           error={search.error}
           onChange={value => { setTicketId(""); setTicketSearch(value); }}
+          failed={lookupFailed}
+          retrying={ticketQuery.isFetching}
+          onRetry={() => void ticketQuery.refetch()}
         />
-        {lookupFailed && (
-          <Alert variant="danger" title="Tickets unavailable" action={<Button size="sm" variant="ghost" onClick={() => void ticketQuery.refetch()} pending={ticketQuery.isFetching} pendingLabel="Retrying…">Retry tickets</Button>}>
-            Try another search or retry this one.
-          </Alert>
-        )}
         <div>
           <label className="block">
             <span className="text-sm font-medium text-ink-700">Ticket <span className="text-semantic-danger" aria-hidden="true">*</span></span>
