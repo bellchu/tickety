@@ -1,8 +1,8 @@
 "use client";
 
-import { useId, useSyncExternalStore, type ReactNode } from "react";
-import { onlineManager } from "@tanstack/react-query";
+import { useId, type ReactNode } from "react";
 import { WifiOff } from "lucide-react";
+import { isOnline, useOnline } from "@/lib/connection";
 import { Button } from "./Button";
 
 interface OnlineSubmitActionsProps<T> {
@@ -16,14 +16,10 @@ interface OnlineSubmitActionsProps<T> {
   onSubmit: (value: T) => void;
 }
 
-function isOnline() {
-  return onlineManager.isOnline();
-}
-
 export function OnlineSubmitActions<T extends object>({
   value, label, pendingLabel, offlineMessage, leadingIcon, pending, onClose, onSubmit,
 }: OnlineSubmitActionsProps<T>) {
-  const online = useSyncExternalStore(onlineManager.subscribe, isOnline, () => true);
+  const online = useOnline();
   const statusId = useId();
   const canSubmit = online && !pending && value !== null;
   const submit = () => {

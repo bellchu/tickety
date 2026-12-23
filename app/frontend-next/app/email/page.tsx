@@ -58,10 +58,12 @@ export default function EmailPage() {
   });
 
   const directory = !search.valid || searchPending || recipientsQuery.isError ? undefined : recipientsQuery.data;
+  const directoryPaused = !searchPending && recipientsQuery.isPaused && !directory;
   const recipients = directory?.recipients ?? [];
   const selection = useMemo(() => recipientSelection(selected, directory?.recipients ?? []), [selected, directory]);
   const directoryStatus = !search.valid ? "Search paused"
     : directory ? `${directory.total}${directory.truncated ? "+" : ""} matching`
+    : directoryPaused ? "Directory offline"
     : recipientsQuery.isError && !searchPending ? "Directory unavailable"
     : "Loading directory…";
   const configured = statusQuery.isSuccess && statusQuery.data.configured;
@@ -148,7 +150,11 @@ export default function EmailPage() {
     <PageFrame className="max-w-6xl">
       <PageHeader eyebrow="Team communication" icon={<Mail className="h-5 w-5" />} title="Email" description="Send private SendGrid deliveries to team agents or synced end users." />
 
-      {statusQuery.isLoading ? (
+      {!delivery.online ? (
+        <Alert title="Email offline" density="compact">
+          {delivery.pending ? "Waiting for the provider to confirm delivery." : "You can edit your draft. Sending requires a connection."}
+        </Alert>
+      ) : statusQuery.isLoading ? (
         <Skeleton className="h-20 w-full" />
       ) : statusQuery.isError ? (
         <Alert variant="danger" title="Email status unavailable" action={<Button size="sm" variant="secondary" onClick={() => void statusQuery.refetch()}>Retry</Button>}>
@@ -212,6 +218,8 @@ export default function EmailPage() {
             {directory?.truncated && <p className="border-b border-linen-300 bg-amber-50 px-4 py-2 text-xs text-amber-800">Showing the first matches. Refine your search to find someone else.</p>}
             {searchPending || recipientsQuery.isLoading ? (
               <div className="space-y-2 p-4">{[1, 2, 3, 4].map((item) => <Skeleton key={item} className="h-14 w-full" />)}</div>
+            ) : directoryPaused ? (
+              <EmptyState className="m-4" density="compact" title="Waiting for a connection" description="Your search will resume when you reconnect." />
             ) : recipientsQuery.isError ? (
               <ErrorState className="m-4" title="Recipient directory unavailable" description="No addresses were loaded." onRetry={() => void recipientsQuery.refetch()} retrying={recipientsQuery.isFetching} />
             ) : recipients.length === 0 ? (

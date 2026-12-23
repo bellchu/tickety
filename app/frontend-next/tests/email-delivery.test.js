@@ -3,7 +3,7 @@ const test = require("node:test");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const queries = require("@tanstack/react-query");
-const { loadComponentTs } = require("./helpers/load-pure-ts");
+const { loadComponentTs, loadPureTs } = require("./helpers/load-pure-ts");
 const { descendants } = require("./helpers/react-tree");
 
 class APIError extends Error {
@@ -32,7 +32,11 @@ function harness(sendEmail) {
   });
   const delivery = loadComponentTs("email/EmailDelivery.tsx", {
     "react/jsx-runtime": require("react/jsx-runtime"),
-    "lucide-react": { Send: "icon" },
+    "lucide-react": { Send: "icon", WifiOff: "icon" },
+    "@/lib/connection": loadPureTs("connection.ts", {
+      react: { useSyncExternalStore: (_, read) => read() },
+      "@tanstack/react-query": queries,
+    }),
     "@/components/ui": { Alert: "alert", Button: "button" },
     "@/lib/api": { api: { sendEmail }, APIError },
     "@tanstack/react-query": queries,
@@ -112,20 +116,51 @@ test("the send bar distinguishes rejection, unknown delivery and provider accept
     [{ error: new APIError("Limit reached", 429) }, "Email was not sent"],
     [{ error: new Error("Offline") }, "Send not confirmed"],
     [{ error: new APIError("Gateway error", 502) }, "Send not confirmed"],
+    [{ error: new APIError("Request timeout", 408) }, "Send not confirmed"],
     [{ accepted: 1 }, "Email accepted by SendGrid"],
   ]) {
-    const bar = EmailSendBar({ delivery, count: 1, enabled: false });
+    const bar = EmailSendBar({ delivery: { ...delivery, online: true }, count: 1, enabled: false });
     const alert = descendants(bar, "alert")[0];
     assert.equal(alert.props.title, title);
     assert.equal(descendants(bar, "button")[0].props.disabled, true);
     if (title === "Send not confirmed") assert.match(alert.props.children.join(""), /avoid duplicates/);
   }
   for (let count = 1; count <= 50; count++) {
-    const bar = EmailSendBar({ delivery: { pending: true }, count, enabled: false });
+    const bar = EmailSendBar({ delivery: { pending: true, online: true }, count, enabled: false });
     const pending = descendants(bar, "p")[0];
     assert.equal(pending.props.role, "status");
     assert.equal(pending.props.children[0], `Sending to ${count} ${count === 1 ? "recipient" : "recipients"}…`);
     assert.equal(descendants(bar, "button")[0].props.pending, true);
   }
   client.clear();
+});
+
+test("offline submissions never queue, even when the connection changes between render and submit", async t => {
+  const initial = queries.onlineManager.isOnline();
+  t.after(() => queries.onlineManager.setOnline(initial));
+  for (const onlineAtRender of [true, false]) {
+    for (const onlineAtSubmit of [true, false]) {
+      const sent = [];
+      const { client, renderComposer, requests } = harness(async input => {
+        sent.push(input);
+        return { status: "accepted", recipient_count: 1 };
+      });
+      queries.onlineManager.setOnline(onlineAtRender);
+      const composer = renderComposer(() => {});
+      queries.onlineManager.setOnline(onlineAtSubmit);
+      composer.send(message);
+      queries.onlineManager.setOnline(true);
+      await client.resumePausedMutations();
+      await Promise.all(requests);
+      assert.equal(composer.online, onlineAtRender);
+      assert.deepEqual(sent, onlineAtRender && onlineAtSubmit ? [message] : []);
+      assert.equal(requests.length, sent.length);
+      if (!sent.length) {
+        renderComposer(() => {}).send(message);
+        await requests[0];
+        assert.deepEqual(sent, [message]);
+      }
+      client.clear();
+    }
+  }
 });

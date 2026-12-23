@@ -1,21 +1,24 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { onlineManager } = require("@tanstack/react-query");
-const { loadComponentTs } = require("./helpers/load-pure-ts");
+const { loadComponentTs, loadPureTs } = require("./helpers/load-pure-ts");
 const { descendants } = require("./helpers/react-tree");
 
 const entry = { ticketId: "T2", description: "Confirmed access", minutes: 2 };
 const survey = { ticketId: "T2", templateId: 1 };
-const { OnlineSubmitActions } = loadComponentTs("ui/OnlineSubmitActions.tsx", {
+const connection = loadPureTs("connection.ts", {
   react: {
-    useId: () => "connection",
     useSyncExternalStore(subscribe, read) {
       assert.equal(subscribe, onlineManager.subscribe);
       return read();
     },
   },
-  "react/jsx-runtime": require("react/jsx-runtime"),
   "@tanstack/react-query": { onlineManager },
+});
+const { OnlineSubmitActions } = loadComponentTs("ui/OnlineSubmitActions.tsx", {
+  react: { useId: () => "connection" },
+  "react/jsx-runtime": require("react/jsx-runtime"),
+  "@/lib/connection": connection,
   "lucide-react": { WifiOff: "svg" },
   "./Button": { Button: "button" },
 });
