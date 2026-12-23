@@ -16,6 +16,10 @@ import type { BusinessRequirement, RequirementDecision } from "@/lib/requirement
 
 type DecisionRequest = { id: string; includeRecorded?: boolean };
 type Editor = "question" | "answer";
+type SaveFeedback =
+  | { state: "saving"; editor: Editor }
+  | { state: "error"; editor: Editor; message: string }
+  | { state: "saved"; editor: Editor; scope: string | null; refreshInterrupted: boolean };
 type Transition = { editor: Editor; apply: () => void };
 
 function focusTarget(node: HTMLElement, block: "start" | "center") {
@@ -23,7 +27,7 @@ function focusTarget(node: HTMLElement, block: "start" | "center") {
   node.scrollIntoView({ block });
 }
 
-export function DecisionLog({ workspaceId, userId, requirements, decisions, open, onToggle, scope, onScopeChange, seed, onSeedUsed, onSaved, pending, onPendingChange, onFindRequirements, decisionRequest }: {
+export function DecisionLog({ workspaceId, userId, requirements, decisions, open, onToggle, scope, onScopeChange, seed, onSeedUsed, onSaved, refreshFailed, pending, onPendingChange, onFindRequirements, decisionRequest }: {
   workspaceId: string; userId: string; requirements: BusinessRequirement[]; decisions: RequirementDecision[];
   open: boolean; onToggle: () => void;
   pending: boolean; onPendingChange: (pending: boolean) => void;
@@ -31,7 +35,7 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
   scope: string; onScopeChange: (value: string) => void;
   decisionRequest?: DecisionRequest | null;
   seed: { question: string; requirementId: string | null } | null;
-  onSeedUsed: () => void; onSaved: () => Promise<unknown>;
+  onSeedUsed: () => void; onSaved: () => Promise<unknown>; refreshFailed: boolean;
 }) {
   const client = useQueryClient();
   const [restored] = useState(() => readRequirementDecisionDraft(client, userId, workspaceId));
@@ -44,8 +48,8 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
   const [blocking, setBlocking] = useState(restored?.blocking ?? true);
   const [resolving, setResolving] = useState(restored?.resolving || "");
   const [resolution, setResolution] = useState(restored?.resolution || "");
-  const [error, setError] = useState("");
-  const [recordedScope, setRecordedScope] = useState<string | null | undefined>(undefined);
+  const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
+  const announced = useRef<SaveFeedback | null>(null);
   const [filters, setFilters] = useState<{ request?: DecisionRequest | null; view: DecisionFilter; search: string }>({ view: "open", search: "" });
   const { view, search }: { view: DecisionFilter; search: string } = filters.request === decisionRequest
     ? filters
@@ -59,6 +63,7 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
   useEffect(() => {
     if (!seed || pending) return;
     const apply = () => {
+      dismissError("question");
       destination.current = "question";
       setQuestion(seed.question);
       setRequirementId(seed.requirementId || "");
@@ -69,16 +74,22 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
     else apply();
     onSeedUsed();
   }, [seed, onSeedUsed, pending, hasQuestion]);
+  function dismissError(editor: Editor) {
+    setFeedback(current => current?.state === "error" && current.editor === editor ? null : current);
+  }
   function clearQuestion() {
+    dismissError("question");
     rememberRequirementDecisionDraft(client, userId, workspaceId, hasAnswer ? { question: "", owner: "", requirementId: "", blocking: true, resolving, resolution } : null);
     setQuestion(""); setOwner(""); setRequirementId(""); setBlocking(true);
   }
   function clearAnswer() {
+    dismissError("answer");
     rememberRequirementDecisionDraft(client, userId, workspaceId, hasQuestion ? { question, owner, requirementId, blocking, resolving: "", resolution: "" } : null);
     setResolving(""); setResolution("");
   }
   function changeAnswer(id: string) {
     const apply = () => {
+      dismissError("answer");
       destination.current = id ? "answer" : { returnTo: resolving };
       setResolving(id);
       setResolution("");
@@ -86,20 +97,43 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
     if (hasAnswer) setTransition({ editor: "answer", apply });
     else apply();
   }
-  async function save(operation: () => Promise<unknown>, done: () => void) {
+  async function save(editor: Editor, scope: string | null, operation: () => Promise<unknown>) {
     if (pending) return;
     const isCurrent = captureRequirementDraftSave(client, userId, workspaceId, "decision");
-    onPendingChange(true); setError(""); setRecordedScope(undefined);
-    try { await operation(); if (isCurrent()) done(); await onSaved(); }
-    catch (caught) {
-      setError(requirementErrorMessage(caught));
-      if (caught instanceof APIError && caught.status === 409) {
-        await onSaved().catch(() => undefined);
+    onPendingChange(true);
+    setFeedback({ state: "saving", editor });
+    try {
+      try {
+        await operation();
+      } catch (caught) {
+        if (caught instanceof APIError && caught.status === 409) {
+          await onSaved().catch(() => undefined);
+        }
+        setFeedback({ state: "error", editor, message: requirementErrorMessage(caught) });
+        return;
       }
+      const submittedDraft = isCurrent();
+      if (submittedDraft) {
+        if (editor === "answer") clearAnswer();
+        else clearQuestion();
+      }
+      const refreshInterrupted = await onSaved().then(() => false, () => true);
+      setFeedback(submittedDraft ? { state: "saved", editor, scope, refreshInterrupted } : null);
+    } finally {
+      onPendingChange(false);
     }
-    finally { onPendingChange(false); }
   }
+
+  function feedbackRef(node: HTMLDivElement | null) {
+    if (!node || !feedback || announced.current === feedback) return;
+    const first = feedback.state === "saving" || announced.current?.state !== "saving";
+    announced.current = feedback;
+    if (first) focusTarget(node, "start");
+    else if (node.ownerDocument.activeElement === node) node.scrollIntoView({ block: "start" });
+  }
+
   const outstanding = useMemo(() => decisions.filter(item => item.status === "open"), [decisions]);
+  const closedAnswer = hasAnswer && !outstanding.some(item => item.id === resolving);
   const visibleDecisions = useMemo(() => {
     if (!open) return [];
     const matching = filterDecisions(decisions, view, search, resolving, scope, requirements);
@@ -171,12 +205,49 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
     />
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold text-ink-700">Questions & decisions</h2><p className="mt-1 text-xs text-ink-500">{outstanding.length} open · {blockers} blocking · {decisions.length - outstanding.length} decisions recorded</p></div><Button variant="secondary" aria-expanded={open} aria-controls={open ? "decision-content" : undefined} onClick={onToggle}>{open ? "Close decision log" : "Open decision log"}</Button></div>
     {blockers > 0 && <p className="mt-2 text-xs text-amber-800">{currentBlockers} affect current scope or need scope confirmation · {blockers - currentBlockers} relate only to deferred requirements</p>}
+    {feedback && <div
+      ref={feedbackRef}
+      role={feedback.state === "error" ? "alert" : "status"}
+      aria-atomic="true"
+      tabIndex={-1}
+      className={`mt-4 scroll-mt-20 space-y-1 rounded-lg border p-3 text-sm lg:scroll-mt-5 ${
+        feedback.state === "error" ? "border-rust-400/30 bg-rust-400/10 text-rust-600"
+          : feedback.state === "saving" ? "border-linen-400 bg-linen-50 text-ink-600"
+          : "border-moss-500/30 bg-moss-500/10 text-ink-700"
+      }`}
+    >
+      {feedback.state === "saving" && (feedback.editor === "question" ? "Tracking question…" : "Recording decision…")}
+      {feedback.state === "error" && <>
+        <p>{feedback.message}</p>
+        {open && <a
+          className="inline-flex min-h-11 items-center rounded-sm font-medium underline underline-offset-2 sm:min-h-8"
+          href={`#decision-${feedback.editor}`}
+        >{feedback.editor === "question" ? "Review question" : closedAnswer ? "Review unsubmitted notes" : "Review answer"}</a>}
+      </>}
+      {feedback.state === "saved" && <>
+        <p>{feedback.editor === "question"
+          ? "Question tracked. Follow up with the answer owner directly. No notification was sent."
+          : "Decision recorded. Check the affected requirements and acceptance criteria. Their wording is unchanged. Previous sign-off is not restored."}</p>
+        {refreshFailed ? <p>Refresh the initiative to see the latest changes. Do not submit again.</p>
+          : feedback.refreshInterrupted && <p>The automatic refresh was interrupted. Your submission was saved.</p>}
+        {affectedRequirementsLink(feedback.scope)}
+      </>}
+    </div>}
     {open && <div id="decision-content" className="mt-5 space-y-5">
-      <form className="grid gap-3 rounded-lg bg-linen-100 p-4" onSubmit={event => { event.preventDefault(); void save(() => api.addRequirementDecision(workspaceId, { question, owner_role: owner, requirement_id: requirementId || null, blocking }), clearQuestion); }}>
+      <form
+        className="grid gap-3 rounded-lg bg-linen-100 p-4"
+        onSubmit={event => {
+          event.preventDefault();
+          const scope = requirementId || null;
+          void save("question", scope, () => api.addRequirementDecision(workspaceId, {
+            question, owner_role: owner, requirement_id: scope, blocking,
+          }));
+        }}
+      >
         <h3 className="text-sm font-semibold">Raise a business question</h3>
         {hasQuestion && <p role="status" className="text-xs text-amber-800">Unsaved question · Kept in this tab while you browse.</p>}
         <fieldset disabled={pending} className="contents">
-        <label ref={editorRef("question")} className="space-y-1 text-sm">Question or assumption to resolve<RequirementTextarea className={inputStyle} required minLength={10} maxLength={4000} value={question} onChange={event => setQuestion(event.target.value)} /></label>
+        <label ref={editorRef("question")} className="space-y-1 text-sm">Question or assumption to resolve<RequirementTextarea id="decision-question" className={inputStyle} required minLength={10} maxLength={4000} value={question} onChange={event => setQuestion(event.target.value)} /></label>
         <div className="grid gap-3 md:grid-cols-2"><label className="space-y-1 text-sm">Who needs to provide the answer?<RequirementInput className={inputStyle} required maxLength={200} placeholder="For example: Procurement lead" value={owner} onChange={event => setOwner(event.target.value)} /></label>
         <label className="space-y-1 text-sm">Affected scope<select className={inputStyle} value={requirementId} onChange={event => setRequirementId(event.target.value)}><option value="">Whole initiative</option>{requirements.map(item => <option key={item.id} value={item.id}>{item.reference} · {item.title}</option>)}</select></label></div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={blocking} onChange={event => setBlocking(event.target.checked)} />Must be answered before sign-off</label>
@@ -186,9 +257,9 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
         {hasQuestion && <Button variant="ghost" disabled={pending} onClick={() => setTransition({ editor: "question", apply: () => { destination.current = "question"; clearQuestion(); } })}>Discard question draft</Button>}
         </fieldset>
       </form>
-      {hasAnswer && !outstanding.some(item => item.id === resolving) && <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm">
+      {closedAnswer && <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm">
         <p>The question for your unsaved answer is no longer open. Copy any useful notes before discarding this draft.</p>
-        <textarea ref={node => {
+        <textarea id="decision-answer" ref={node => {
           if (node && destination.current === "answer") {
             destination.current = null;
             focusTarget(node, "center");
@@ -196,11 +267,6 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
         }} aria-label="Unsubmitted decision notes" readOnly className={inputStyle} value={resolution} />
         <Button variant="ghost" disabled={pending} onClick={() => setTransition({ editor: "answer", apply: () => { destination.current = { returnTo: resolving }; clearAnswer(); } })}>Discard answer draft</Button>
       </div>}
-      {recordedScope !== undefined && <div role="status" className="space-y-2 rounded-lg bg-moss-500/10 p-3 text-sm text-moss-700">
-        <p>Decision recorded. Check the affected requirements and acceptance criteria against this answer before signing off. Recording an answer does not update their wording or restore a previous sign-off.</p>
-        {affectedRequirementsLink(recordedScope)}
-      </div>}
-      {error && <p role="alert" className="text-sm text-rust-600">{error}</p>}
       <h3 id="business-decisions" ref={registerRef} tabIndex={-1} className="scroll-mt-20 rounded-md font-semibold text-ink-700 lg:scroll-mt-5">Decision register</h3>
       <div className="grid gap-3 md:grid-cols-2">
         <label className="space-y-1 text-sm">Find questions, owners, decisions or requirements<input type="search" className={inputStyle} value={search} onChange={event => setFilters({ request: decisionRequest, view, search: event.target.value })} /></label>
@@ -227,7 +293,13 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
           className="scroll-mt-40 whitespace-pre-wrap rounded-sm text-sm font-semibold leading-6 text-ink-700 lg:scroll-mt-24"
         >{item.question}</h4>
         <div>{affectedRequirementsLink(item.requirement_id)}</div>
-        {item.status === "resolved" ? <><p className="whitespace-pre-wrap text-sm text-ink-600">{item.resolution}</p><p className="text-xs text-ink-400">Recorded by {item.resolved_by || "Former member"} · {formatLocalDateTime(item.resolved_at!)}</p></> : resolving === item.id ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save(() => api.resolveRequirementDecision(workspaceId, item.id, resolution), () => { clearAnswer(); setRecordedScope(item.requirement_id); }); }}>
+        {item.status === "resolved" ? <><p className="whitespace-pre-wrap text-sm text-ink-600">{item.resolution}</p><p className="text-xs text-ink-400">Recorded by {item.resolved_by || "Former member"} · {formatLocalDateTime(item.resolved_at!)}</p></> : resolving === item.id ? <form
+          className="space-y-3"
+          onSubmit={event => {
+            event.preventDefault();
+            void save("answer", item.requirement_id, () => api.resolveRequirementDecision(workspaceId, item.id, resolution));
+          }}
+        >
           {hasAnswer && <p role="status" className="text-xs text-amber-800">Unsaved answer · Kept in this tab while you browse.</p>}
           <label ref={editorRef("answer")} className="block space-y-1 text-sm">
             Decision and rationale
@@ -235,6 +307,7 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
               disabled={pending}
               required
               rows={3}
+              id="decision-answer"
               aria-describedby={`decision-${item.id}-question`}
               minLength={10}
               maxLength={4000}

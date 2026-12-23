@@ -122,7 +122,7 @@ test('decision save reports busy through the request and subsequent refresh, the
     request.resolve();
     await new Promise(setImmediate);
     assert.deepEqual(changes, [true], 'saved data is still refreshing');
-    refresh.resolve();
+    refresh.resolve({ isError: false });
     await new Promise(setImmediate);
     assert.deepEqual(changes, [true, false]);
   } finally { client.clear(); }
@@ -166,7 +166,7 @@ test('recording an answer retains an actionable follow-up after the open questio
       decisions: saved ? [{ ...decisions[0], status: 'resolved', resolution: draft.resolution }] : [decisions[0]],
       open: true, scope: '', seed: null, pending, onPendingChange: value => { pending = value; },
       onToggle() {}, onScopeChange() {}, onSeedUsed() {}, onFindRequirements: id => targets.push(id),
-      async onSaved() { saved = true; } });
+      async onSaved() { saved = true; return { isError: false }; } });
   }
   try {
     descendants(renderTree(), 'form')[1].props.onSubmit({ preventDefault() {} });
@@ -352,4 +352,78 @@ test('keeping or replacing an answer moves focus only after the draft guard clos
     draw();
     assert.deepEqual(events, ['Decision and rationale', 'center', 'Decision and rationale', 'center']);
   }
+});
+
+function saveScenario() {
+  const request = deferred();
+  const refresh = deferred();
+  const events = [];
+  const client = new query.QueryClient();
+  const state = [];
+  let cursor = 0;
+  let pending = false;
+  const doc = { activeElement: null };
+  const node = {
+    ownerDocument: doc,
+    focus: () => { doc.activeElement = node; events.push('focus'); },
+    scrollIntoView: ({ block }) => events.push(block),
+  };
+  const Component = loadDecisionLog({
+    react: { ...React, useMemo: fn => fn(), useEffect() {},
+      useRef: initial => state[cursor++] ??= { current: initial },
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+        return [state[index], next => { state[index] = typeof next === 'function' ? next(state[index]) : next; }];
+      },
+    },
+    '@tanstack/react-query': { useQueryClient: () => client },
+    '@/lib/api': { api: { addRequirementDecision: () => request.promise }, APIError: Error },
+  });
+  function draw(open = true, refreshFailed = false) {
+    cursor = 0;
+    const tree = Component({ workspaceId: 'w1', userId: 'owner', requirements: [], decisions: [],
+      open, scope: '', seed: null, pending, refreshFailed, onToggle() {},
+      onPendingChange: value => { pending = value; }, onSaved: () => refresh.promise });
+    const result = descendants(tree, 'div').find(child => ['status', 'alert'].includes(child.props.role));
+    result?.props.ref?.(node);
+    return { submit: () => findForm(tree).props.onSubmit({ preventDefault() {} }), html: renderToStaticMarkup(tree) };
+  }
+  return { draw, request, refresh, events, leave() { doc.activeElement = {}; } };
+}
+
+test('the save receipt follows the shared refresh without taking focus back from readers', async () => {
+  for (const moved of [false, true]) {
+    for (const failed of [false, true]) {
+      const { draw, request, refresh, leave, events } = saveScenario();
+      draw().submit();
+      assert.match(draw().html, /Tracking question/);
+      assert.deepEqual(events, ['focus', 'start']);
+      if (moved) leave();
+      request.resolve();
+      await new Promise(setImmediate);
+      assert.match(draw().html, /Tracking question/);
+      refresh.resolve({ isError: failed });
+      await new Promise(setImmediate);
+      const { html } = draw(!moved, failed);
+      assert.match(html, /Question tracked/);
+      assert.equal(html.includes('Refresh the initiative'), failed);
+      assert.ok(!draw().html.includes('Refresh the initiative'));
+      assert.deepEqual(events, moved ? ['focus', 'start'] : ['focus', 'start', 'start']);
+    }
+  }
+});
+
+test('a rejected question points back to the editable draft and never claims it was saved', async () => {
+  const { draw, request } = saveScenario();
+  draw().submit();
+  draw();
+  request.resolve(Promise.reject(new Error('Check the owner role')));
+  await new Promise(setImmediate);
+  const { html } = draw();
+  assert.match(html, /role="alert"/);
+  assert.match(html, /Check the owner role/);
+  assert.match(html, /href="#decision-question"/);
+  assert.match(html, /id="decision-question"/);
+  assert.ok(!html.includes('Question tracked'));
 });

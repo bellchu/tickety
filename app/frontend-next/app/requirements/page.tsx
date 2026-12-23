@@ -360,7 +360,27 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
       <div className="min-w-0 max-w-2xl [overflow-wrap:anywhere]"><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-200">Worth your attention</p><h2 className="mt-2 text-lg font-medium">{focus.title}</h2><p className="mt-2 line-clamp-5 text-sm leading-6 text-slate-200">{focus.reason}</p></div>
       <Button className="shrink-0" variant="secondary" trailingIcon={<ArrowUpRight size={15} />} disabled={Boolean(pending) || (focus.action === "export" && !canDeliverSnapshot)} onClick={followFocus}>{focus.label}</Button>
     </section>
-    <DecisionLog decisionRequest={decisionRequest} onFindRequirements={requirementId => setFilters({ ...allRequirements, search: detail.requirements.find(item => item.id === requirementId)?.reference || "" })} pending={Boolean(pending)} onPendingChange={setDecisionPending} scope={decisionScope} onScopeChange={setDecisionScope} workspaceId={id} userId={userId} requirements={detail.requirements} decisions={detail.decisions || []} open={decisionsOpen} onToggle={() => setDecisionsOpen(!decisionsOpen)} seed={questionSeed} onSeedUsed={() => setQuestionSeed(null)} onSaved={refreshSavedWorkspace} />
+    <DecisionLog
+      workspaceId={id}
+      userId={userId}
+      requirements={detail.requirements}
+      decisions={detail.decisions || []}
+      decisionRequest={decisionRequest}
+      pending={Boolean(pending)}
+      onPendingChange={setDecisionPending}
+      refreshFailed={query.isError}
+      onSaved={refreshSavedWorkspace}
+      scope={decisionScope}
+      onScopeChange={setDecisionScope}
+      open={decisionsOpen}
+      onToggle={() => setDecisionsOpen(!decisionsOpen)}
+      seed={questionSeed}
+      onSeedUsed={() => setQuestionSeed(null)}
+      onFindRequirements={requirementId => setFilters({
+        ...allRequirements,
+        search: detail.requirements.find(item => item.id === requirementId)?.reference || "",
+      })}
+    />
     <ErrorMessage error={error} />{notice && <p role="status" className="text-sm text-moss-700">{notice}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
       <aside className={`min-w-0 space-y-4 ${controlScrollMargins}`} aria-label="Business context" onFocus={keepControlInView}>
