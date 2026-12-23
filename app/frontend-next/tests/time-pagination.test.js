@@ -30,9 +30,13 @@ test("time page keeps each view bounded and exposes explicit pagination", () => 
   assert.match(page, /offset: entryOffset/);
   assert.match(page, /entriesQuery\.data\?\.entries \?\? \[\]/);
   assert.match(page, /aria-label="Time entry pagination"/);
+  assert.match(page, /href="#time-pagination"/);
+  assert.match(page, /<nav id="time-pagination" tabIndex=\{-1\}/);
   assert.match(page, />Previous<\/Button>/);
   assert.match(page, />Next<\/Button>/);
-  assert.match(page, /onChange=\{ticketId => \{ setTicketFilter\(ticketId\); setEntryOffset\(0\); \}\}/);
+  assert.match(page, /const changeTicket = \(ticketId: string\) => \{\s*setTicketFilter\(ticketId\);\s*setEntryOffset\(0\);/);
+  assert.match(page, /onChange=\{changeTicket\}/);
+  assert.match(page, /onFilter=\{ticketFilter \? undefined : changeTicket\}/);
 });
 
 test("pagination keeps a route back through unavailable and empty later pages", () => {

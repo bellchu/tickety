@@ -6,11 +6,17 @@ const { loadComponentTs, loadPureTs } = require("./helpers/load-pure-ts");
 
 const jsx = { "react/jsx-runtime": require("react/jsx-runtime") };
 const dates = loadPureTs("date-time.ts");
+const uiDependencies = {
+  ...jsx, react: React, "lucide-react": require("lucide-react"),
+  "@/lib/utils": { cn: (...names) => names.filter(Boolean).join(" ") },
+};
 const { TimeEntryList } = loadComponentTs("time/TimeEntryList.tsx", {
   ...jsx,
-  "@/components/ui": loadComponentTs("ui/DataList.tsx", {
-    ...jsx, "@/lib/utils": { cn: (...names) => names.filter(Boolean).join(" ") },
-  }),
+  "lucide-react": uiDependencies["lucide-react"],
+  "@/components/ui": {
+    ...loadComponentTs("ui/DataList.tsx", uiDependencies),
+    ...loadComponentTs("ui/Button.tsx", uiDependencies),
+  },
   "@/lib/date-time": dates,
   "@/lib/time-entry": loadPureTs("time-entry.ts"),
 });
@@ -20,14 +26,29 @@ const base = {
   description: "Verified access", user_id: "self", user_name: "Maya Chen", minutes: 85,
 };
 
-function layouts(entries) {
-  const html = renderToStaticMarkup(React.createElement(TimeEntryList, { entries }));
+function layouts(entries, onFilter) {
+  const html = renderToStaticMarkup(React.createElement(TimeEntryList, { entries, onFilter }));
   const cards = [...html.matchAll(/<article\b[^>]*>(.*?)<\/article>/gs)].map(match => match[1]);
   const rows = [...html.matchAll(/<tbody\b[^>]*>(.*?)<\/tbody>/gs)][0][1].match(/<tr\b[^>]*>.*?<\/tr>/gs);
   assert.equal(cards.length, entries.length);
   assert.equal(rows.length, entries.length);
   return [cards, rows];
 }
+
+test("each unfiltered row and card offers a filter named for its complete ticket ID", () => {
+  const entries = ["old", "old-1", "T<&>", "工".repeat(255)].map((ticket_id, id) => ({ ...base, id, ticket_id }));
+  for (const layout of layouts(entries, () => {})) {
+    for (const [index, item] of layout.entries()) {
+      const id = entries[index].ticket_id.replace("T<&>", "T&lt;&amp;&gt;");
+      assert.equal(item.match(/<button\b/g)?.length, 1);
+      assert.ok(item.includes(`aria-label="Filter by ticket ${id}"`));
+      assert.match(item, />Filter</);
+    }
+  }
+  for (const layout of layouts(entries)) {
+    for (const item of layout) assert.doesNotMatch(item, /<button\b/);
+  }
+});
 
 test("cards and table rows distinguish shared ticket prefixes and simultaneous identical logs", () => {
   for (const prefix of ["IT-20481-", "工".repeat(254), "X".repeat(254)]) {

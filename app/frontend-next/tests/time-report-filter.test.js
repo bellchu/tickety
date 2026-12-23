@@ -16,7 +16,7 @@ const { TimeReportFilter } = loadComponentTs("time/TimeReportFilter.tsx", {
 
 function render(options) {
   return renderToStaticMarkup(React.createElement(TimeReportFilter, {
-    value: "", tickets: [], onChange() {}, onRetry() {}, ...options,
+    selectRef: React.createRef(), value: "", tickets: [], onChange() {}, onRetry() {}, ...options,
   }));
 }
 
@@ -33,6 +33,17 @@ test("the report filter exposes exactly the requested scope through every refres
       assert.equal(html.includes("Clear ticket filter"), Boolean(value));
     }
   }
+});
+
+test("filtering from a recorded entry stays accessible while recent tickets load", () => {
+  for (const value of ["", "older-ticket"]) {
+    const html = render({ value, loading: true });
+    assert.match(html, /<select[^>]*aria-busy="true"/);
+    assert.doesNotMatch(html, /disabled|outside the recent list/);
+    assert.ok(html.includes(`value="${value}" selected=""`));
+    assert.equal(html.includes("Clear ticket filter"), Boolean(value));
+  }
+  assert.match(render({ hasMore: true }), /filter from a recorded entry/);
 });
 
 test("same-subject choices show IDs and the selected subject is readable outside the dropdown", () => {

@@ -31,6 +31,7 @@ export default function TimePage() {
   const [ticketFilter, setTicketFilter] = useState("");
   const [entryOffset, setEntryOffset] = useState(0);
   const [formOpen, setFormOpen] = useState(false);
+  const ticketSelect = useRef<HTMLSelectElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   const entriesHeading = useRef<HTMLHeadingElement>(null);
   const localTimeZone = resolvedLocalTimeZone();
@@ -83,6 +84,12 @@ export default function TimePage() {
     createMutation.reset();
     setFormOpen(true);
   };
+  const changeTicket = (ticketId: string) => {
+    setTicketFilter(ticketId);
+    setEntryOffset(0);
+    ticketSelect.current?.focus({ preventScroll: true });
+    ticketSelect.current?.scrollIntoView({ block: "nearest" });
+  };
   const retrySummary = () => {
     summaryRef.current?.focus();
     void summaryQuery.refetch();
@@ -110,6 +117,7 @@ export default function TimePage() {
     paused: entriesQuery.isPaused,
     failed: entriesQuery.isError,
   });
+  const hasPagination = pagination.previous !== null || pagination.next !== null;
   const metrics = summaryQuery.data && timeSummaryMetrics(summaryQuery.data);
   const summaryTicketCount = summaryQuery.data?.ticket_count ?? 0;
 
@@ -118,6 +126,7 @@ export default function TimePage() {
       <PageHeader eyebrow="Work accounting" icon={<Clock3 className="h-4 w-4" />} title="My time" description="Log work and review your time by ticket." actions={<Button leadingIcon={<Plus className="h-4 w-4" />} onClick={openForm} disabled={!author}>Log time</Button>} />
 
       <TimeReportFilter
+        selectRef={ticketSelect}
         recorded={createMutation.data}
         onDismiss={createMutation.reset}
         value={ticketFilter}
@@ -126,7 +135,7 @@ export default function TimePage() {
         loading={ticketsQuery.isLoading}
         failed={ticketsQuery.isError}
         retrying={ticketsQuery.isFetching}
-        onChange={ticketId => { setTicketFilter(ticketId); setEntryOffset(0); }}
+        onChange={changeTicket}
         onRetry={() => void ticketsQuery.refetch()}
       />
 
@@ -175,6 +184,12 @@ export default function TimePage() {
         <div className="border-b border-linen-400 p-4">
           <h2 ref={entriesHeading} tabIndex={-1} className="w-fit scroll-mt-24 rounded text-sm font-semibold text-ink-700 lg:scroll-mt-8">Recorded entries</h2>
           <p role="status" aria-atomic="true" className="mt-2 text-xs text-ink-500">{pagination.status}</p>
+          {hasPagination && !ticketFilter && pagination.state === "ready" && (
+            <a
+              href="#time-pagination"
+              className="sr-only scroll-mt-24 rounded text-sm font-semibold text-clay-700 underline underline-offset-2 focus:not-sr-only focus:mt-2 focus:block focus:w-fit"
+            >Skip to page controls</a>
+          )}
         </div>
         {pagination.state === "loading" && (
           <div className="space-y-3 p-5" aria-hidden="true">
@@ -206,9 +221,9 @@ export default function TimePage() {
             action={<Button onClick={openForm} disabled={!author}>Log time</Button>}
           />
         )}
-        {pagination.state === "ready" && <TimeEntryList entries={entries} />}
-        {(pagination.previous !== null || pagination.next !== null) && (
-          <nav aria-label="Time entry pagination" className="flex flex-wrap items-center justify-between gap-3 border-t border-linen-400 bg-linen-100 px-4 py-3">
+        {pagination.state === "ready" && <TimeEntryList entries={entries} onFilter={ticketFilter ? undefined : changeTicket} />}
+        {hasPagination && (
+          <nav id="time-pagination" tabIndex={-1} aria-label="Time entry pagination" className="flex scroll-mt-24 flex-wrap items-center justify-between gap-3 border-t border-linen-400 bg-linen-100 px-4 py-3">
             <p className="text-xs font-medium tabular-nums text-ink-600">Page {pagination.page}{pagination.range && ` · ${pagination.range}`}</p>
             <div className="flex items-center gap-2">
               <Button

@@ -1,11 +1,12 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId, type RefObject } from "react";
 import { Alert, Button } from "@/components/ui";
 import { formatDuration } from "@/lib/time-entry";
 import type { Ticket, TimeEntry } from "@/lib/types";
 
 interface TimeReportFilterProps {
+  selectRef: RefObject<HTMLSelectElement | null>;
   recorded?: Pick<TimeEntry, "id" | "ticket_id" | "minutes">;
   onDismiss: () => void;
   value: string;
@@ -23,16 +24,11 @@ function focusConfirmation(element: HTMLDivElement | null) {
 }
 
 export function TimeReportFilter({
-  recorded, onDismiss, value, tickets, hasMore, loading, failed, retrying, onChange, onRetry,
+  selectRef, recorded, onDismiss, value, tickets, hasMore, loading, failed, retrying, onChange, onRetry,
 }: TimeReportFilterProps) {
-  const selectRef = useRef<HTMLSelectElement>(null);
   const statusId = useId();
   const selected = tickets.find(ticket => ticket.id === value);
   const outsideFilter = recorded && value && value !== recorded.ticket_id;
-  const choose = (ticketId: string) => {
-    onChange(ticketId);
-    selectRef.current?.focus();
-  };
 
   return (
     <div className="space-y-3">
@@ -44,7 +40,7 @@ export function TimeReportFilter({
           density="compact"
           title={<>Recorded {formatDuration(recorded.minutes)} on <bdi>{recorded.ticket_id}</bdi> · Entry #{recorded.id}</>}
           action={<div className="flex flex-wrap gap-1">
-            {outsideFilter && <Button size="sm" variant="secondary" onClick={() => choose(recorded.ticket_id)}>Show ticket</Button>}
+            {outsideFilter && <Button size="sm" variant="secondary" onClick={() => onChange(recorded.ticket_id)}>Show ticket</Button>}
             <Button size="sm" variant="ghost" onClick={() => {
               onDismiss();
               selectRef.current?.focus();
@@ -55,15 +51,15 @@ export function TimeReportFilter({
         </Alert>
       )}
       <div className="flex flex-col gap-2 rounded-xl border border-linen-400 bg-linen-50 p-3 shadow-sm sm:flex-row sm:items-center sm:gap-4 sm:px-4">
-        <label className="block min-w-0 sm:w-72 sm:shrink-0">
+        <label className="block min-w-0 sm:w-72 sm:shrink-0 sm:self-start">
           <span className="mb-1.5 block text-xs font-medium text-ink-600">Filter by ticket</span>
           <select
             ref={selectRef}
-            className="input-base w-full"
+            className="input-base w-full scroll-mt-28 lg:scroll-mt-12"
             value={value}
             onChange={event => onChange(event.target.value)}
             aria-describedby={statusId}
-            disabled={loading && !value}
+            aria-busy={loading}
           >
             <option value="">All tickets</option>
             {value && !selected && <option value={value}>Ticket {value}</option>}
@@ -77,10 +73,10 @@ export function TimeReportFilter({
               {selected ? <> · <bdi>{selected.subject}</bdi></>
                 : !failed && !loading && <span className="block">This ticket is outside the recent list.</span>}
             </> : loading ? "Loading ticket choices…"
-              : hasMore ? "Totals and entries include all tickets. Choose from the 100 most recently updated tickets."
+              : hasMore ? "All tickets included. Choose from the 100 most recently updated tickets or filter from a recorded entry."
               : "Totals and entries include all tickets."}
           </p>
-          {value && <Button size="sm" variant="secondary" onClick={() => choose("")}>Clear ticket filter</Button>}
+          {value && <Button size="sm" variant="secondary" onClick={() => onChange("")}>Clear ticket filter</Button>}
         </div>
       </div>
       {failed && (
