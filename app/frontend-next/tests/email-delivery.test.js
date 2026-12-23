@@ -31,6 +31,7 @@ function harness(sendEmail) {
     });
   });
   const delivery = loadComponentTs("email/EmailDelivery.tsx", {
+    react: React,
     "react/jsx-runtime": require("react/jsx-runtime"),
     "lucide-react": { Send: "icon", WifiOff: "icon" },
     "@/lib/connection": loadPureTs("connection.ts", {
@@ -68,6 +69,8 @@ test("a send stays exclusive across repeated submissions and new observers until
   let cleared = 0;
   const composer = () => renderComposer(() => { cleared++; });
   const first = composer();
+  let focused = 0;
+  first.deliveryRef.current = { focus: () => { focused++; }, scrollIntoView: () => {} };
   first.send(message);
   for (let i = 0; i < 25; i++) {
     first.send(message);
@@ -75,6 +78,7 @@ test("a send stays exclusive across repeated submissions and new observers until
     assert.equal(other.pending, true);
     other.send({ ...message, body: "Later" });
   }
+  assert.equal(focused, 1);
   assert.equal(requests.length, 1);
   assert.equal(cleared, 0);
   response.resolve({ status: "accepted", recipient_count: 1 });
@@ -120,7 +124,10 @@ test("the send bar distinguishes rejection, unknown delivery and provider accept
     [{ accepted: 1 }, "Email accepted by SendGrid"],
   ]) {
     const bar = EmailSendBar({ delivery: { ...delivery, online: true }, count: 1, enabled: false });
-    const alert = descendants(bar, "alert")[0];
+    const region = descendants(bar, "div").find(node => node.props.role === "group");
+    const alert = descendants(region, "alert")[0];
+    assert.equal(region.props["aria-label"], "Email delivery");
+    assert.equal(region.props.tabIndex, -1);
     assert.equal(alert.props.title, title);
     assert.equal(descendants(bar, "button")[0].props.disabled, true);
     if (title === "Send not confirmed") assert.match(alert.props.children.join(""), /avoid duplicates/);
@@ -141,18 +148,26 @@ test("offline submissions never queue, even when the connection changes between 
   for (const onlineAtRender of [true, false]) {
     for (const onlineAtSubmit of [true, false]) {
       const sent = [];
-      const { client, renderComposer, requests } = harness(async input => {
+      const { EmailSendBar, client, renderComposer, requests } = harness(async input => {
         sent.push(input);
         return { status: "accepted", recipient_count: 1 };
       });
       queries.onlineManager.setOnline(onlineAtRender);
       const composer = renderComposer(() => {});
+      const focus = [];
+      const bar = EmailSendBar({ delivery: composer, count: 1, enabled: true });
+      const region = descendants(bar, "div").find(node => node.props.role === "group");
+      region.props.ref.current = {
+        focus: () => focus.push("focus"),
+        scrollIntoView: () => focus.push("scroll"),
+      };
       queries.onlineManager.setOnline(onlineAtSubmit);
       composer.send(message);
       queries.onlineManager.setOnline(true);
       await client.resumePausedMutations();
       await Promise.all(requests);
       assert.equal(composer.online, onlineAtRender);
+      assert.deepEqual(focus, onlineAtRender && onlineAtSubmit ? ["focus", "scroll"] : []);
       assert.deepEqual(sent, onlineAtRender && onlineAtSubmit ? [message] : []);
       assert.equal(requests.length, sent.length);
       if (!sent.length) {
