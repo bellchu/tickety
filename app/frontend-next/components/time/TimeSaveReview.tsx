@@ -53,7 +53,7 @@ export function TimeSaveReview({ draft, author, reportUserId, limit, onEdit, onD
           {recent.isFetching ? "Checking your recent entries…"
             : recent.isPaused || recent.isError ? <Alert role="presentation" variant="warning" density="compact" title="Entries unavailable">Try checking again before recording more time.</Alert>
             : latest ? <Alert role="presentation" variant="warning" density="compact" title={matches.length === 1 ? "One matching entry" : `${matches.length} matching entries`}>
-              The same duration and note were recorded {formatLocalDateTime(latest.entry_date)}. Verify this is the same work.
+              {matches.length > 1 && "Latest match · "}Entry #{latest.id} · {formatLocalDateTime(latest.entry_date)}. Verify the time and work note before recording again.
             </Alert>
             : <Alert role="presentation" density="compact" title="No match found">
               {recent.data?.hasMore ? `Only your latest ${limit} entries on this ticket were checked.` : "No entry on this ticket matches your draft."} The save may still be processing.

@@ -6,7 +6,7 @@ import { formatDuration } from "@/lib/time-entry";
 import type { Ticket, TimeEntry } from "@/lib/types";
 
 interface TimeReportFilterProps {
-  recorded?: Pick<TimeEntry, "ticket_id" | "minutes">;
+  recorded?: Pick<TimeEntry, "id" | "ticket_id" | "minutes">;
   onDismiss: () => void;
   value: string;
   tickets: Ticket[];
@@ -42,7 +42,7 @@ export function TimeReportFilter({
           ref={focusConfirmation}
           tabIndex={-1}
           density="compact"
-          title={<>Recorded {formatDuration(recorded.minutes)} on <bdi>{recorded.ticket_id}</bdi></>}
+          title={<>Recorded {formatDuration(recorded.minutes)} on <bdi>{recorded.ticket_id}</bdi> · Entry #{recorded.id}</>}
           action={<div className="flex flex-wrap gap-1">
             {outsideFilter && <Button size="sm" variant="secondary" onClick={() => choose(recorded.ticket_id)}>Show ticket</Button>}
             <Button size="sm" variant="ghost" onClick={() => {

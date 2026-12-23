@@ -38,7 +38,7 @@ function render(result, reportUserId) {
 
 test("uncertain writes can be checked without submitting a second entry", () => {
   for (const scope of [undefined, "self"]) {
-    const other = { ...entry, user_id: "other" };
+    const other = { ...entry, id: 9, user_id: "other" };
     for (const hasMore of [true, false]) {
       const html = render({ data: { entries: [other], hasMore } }, scope);
       assert.match(html, /No match found/);
@@ -48,7 +48,11 @@ test("uncertain writes can be checked without submitting a second entry", () => 
     const one = render({ data: { entries: [other, entry] } }, scope);
     assert.match(one, /One matching entry/);
     assert.match(one, /2026-12-22T12:00:00Z/);
-    assert.match(render({ data: { entries: [entry, { ...entry, id: 8 }] } }, scope), /2 matching entries/);
+    assert.match(one, /Entry #7/);
+    const two = render({ data: { entries: [other, { ...entry, id: 8 }, entry] } }, scope);
+    assert.match(two, /2 matching entries/);
+    assert.match(two, /Latest match · Entry #8/);
+    assert.doesNotMatch(two, /Entry #[79]/);
   }
 });
 

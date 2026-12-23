@@ -39,7 +39,9 @@ test("data-heavy pages pair bounded desktop tables with mobile cards", () => {
   ];
 
   for (const page of pages) {
-    const source = read("app", page, "page.tsx");
+    const route = read("app", page, "page.tsx");
+    const source = page === "time" ? read("components", "time", "TimeEntryList.tsx") : route;
+    if (page === "time") assert.match(route, /<TimeEntryList entries=\{entries\}/);
     assert.match(source, /DataTableViewport/, `${page} uses the accessible table viewport`);
     assert.match(source, /<DataTable(?: className="min-w-\[[^"]+\]")?>/, `${page} uses the shared fixed-layout table`);
     const breakpoint = page === "agents" ? "xl" : "md";

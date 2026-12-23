@@ -55,12 +55,13 @@ test("a receipt identifies the saved ticket and offers to switch only outside th
   for (const value of ["", "T1", "T2"]) {
     for (const ticket_id of ["T1", "T2", "T<&>"]) {
       for (const [minutes, duration] of [[1, "1m"], [60, "1h"], [85, "1h 25m"], [1440, "24h"]]) {
-        const html = render({ value, recorded: { ticket_id, minutes } });
+        const html = render({ value, recorded: { id: 304, ticket_id, minutes } });
         const outside = Boolean(value && value !== ticket_id);
         assert.ok(html.includes("Recorded " + duration + " on <bdi>" + (ticket_id === "T<&>" ? "T&lt;&amp;&gt;" : ticket_id) + "</bdi>"));
         assert.equal(html.includes("outside the current filter"), outside);
         assert.equal(html.includes("Show ticket"), outside);
         assert.match(html, /Dismiss/);
+        assert.match(html, /Entry #304/);
         assert.doesNotMatch(html, /refreshed/i);
       }
     }

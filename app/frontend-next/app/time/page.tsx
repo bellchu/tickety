@@ -4,14 +4,15 @@ import { useId, useRef, useState } from "react";
 import { useDebounce } from "use-debounce";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Clock3, Plus, Ticket as TicketIcon, Timer } from "lucide-react";
-import { Alert, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
+import { Alert, Button, Dialog, EmptyState, ErrorState, Skeleton } from "@/components/ui";
+import { TimeEntryList } from "@/components/time/TimeEntryList";
 import { TimeSaveReview } from "@/components/time/TimeSaveReview";
 import { TimeReportFilter } from "@/components/time/TimeReportFilter";
 import { SearchField } from "@/components/ui/SearchField";
 import { api, APIError } from "@/lib/api";
 import { ticketSearchState } from "@/lib/ticket-search";
 import { formatDuration, matchesTimeEntry, refreshTimeReports, timeEntryDraft, timeEntryPageKey, timeReportKey, type TimeEntryInput } from "@/lib/time-entry";
-import { formatLocalDateTime, resolvedLocalTimeZone } from "@/lib/date-time";
+import { resolvedLocalTimeZone } from "@/lib/date-time";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
 const TIME_ENTRY_PAGE_SIZE = 25;
@@ -22,10 +23,6 @@ function rejectedTimeEntry(error: unknown) {
 
 function focusRejection(element: HTMLDivElement | null) {
   element?.focus();
-}
-
-function formatDate(value: string | null) {
-  return formatLocalDateTime(value, { dateStyle: "medium" });
 }
 
 export default function TimePage() {
@@ -147,8 +144,7 @@ export default function TimePage() {
           </p>
         </div>
         {entriesQuery.isLoading ? <div className="space-y-3 p-5" aria-label="Loading time entries">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div> : entriesQuery.isError ? <ErrorState className="m-5" title="Time entries could not be loaded" description="The current filter was preserved. Try the request again." onRetry={retryEntries} retrying={entriesQuery.isFetching} /> : entries.length === 0 ? <EmptyState className="m-5" icon={<Clock3 className="h-5 w-5" />} title={ticketFilter ? "No time recorded for this ticket" : "No time entries yet"} description={ticketFilter ? "Select another ticket or add the first entry for this work item." : "Log work as it happens to keep reporting accurate."} action={<Button onClick={openForm} disabled={!author}>Log time</Button>} /> : <>
-          <div className="grid gap-3 bg-linen-100/60 p-3 md:hidden">{entries.map((entry) => <DataListCard key={entry.id}><div className="flex min-w-0 items-start justify-between gap-4"><div className="min-w-0 flex-1"><ListText text={entry.description} lines={3} className="text-sm font-semibold leading-5 text-ink-700" /><ListText text={`Ticket ${entry.ticket_id.slice(0, 8)} · ${entry.user_name || entry.user_id}`} lines={2} className="mt-1 text-xs text-ink-500" /></div><span className="shrink-0 text-sm font-semibold tabular-nums text-ink-700">{formatDuration(entry.minutes)}</span></div><p className="mt-3 border-t border-linen-300 pt-3 text-xs text-ink-400">{formatDate(entry.entry_date)}</p></DataListCard>)}</div>
-          <DataTableViewport label="Recorded time entries" className="hidden md:block"><DataTable className="min-w-[640px]"><colgroup><col className="w-[46%]" /><col className="w-[24%]" /><col className="w-[14%]" /><col className="w-[16%]" /></colgroup><thead className="bg-linen-100 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-400"><tr><th scope="col" className="px-5 py-3">Work item</th><th scope="col" className="px-4 py-3">Contributor</th><th scope="col" className="px-4 py-3 text-right">Duration</th><th scope="col" className="px-5 py-3">Date</th></tr></thead><tbody className="divide-y divide-linen-300">{entries.map((entry) => <tr key={entry.id} className="hover:bg-linen-100"><td className="px-5 py-4"><ListText text={entry.description} lines={2} className="font-medium leading-5 text-ink-700" /><span className="mt-1 block font-mono text-[11px] font-semibold text-ink-400">Ticket {entry.ticket_id.slice(0, 8)}</span></td><td className="px-4 py-4"><ListText text={entry.user_name || entry.user_id} lines={2} className="text-xs text-ink-500" /></td><td className="px-4 py-4 text-right font-semibold tabular-nums text-ink-700">{formatDuration(entry.minutes)}</td><td className="px-5 py-4 text-xs text-ink-500">{formatDate(entry.entry_date)}</td></tr>)}</tbody></DataTable></DataTableViewport>
+          <TimeEntryList entries={entries} />
           <nav aria-label="Time entry pagination" className="flex flex-col gap-3 border-t border-linen-400 bg-linen-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-ink-500">Showing <span className="font-semibold text-ink-700">{firstEntry}–{lastEntry}</span> · page {entryPage}</p>
             <div className="flex items-center gap-2">
