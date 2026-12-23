@@ -2,8 +2,11 @@
 
 import { useId, useRef, type RefObject } from "react";
 import { Button } from "@/components/ui";
-import type { RequirementFilter, RequirementOrder } from "@/lib/requirement-workspace";
-import { controlScrollMargins, inputStyle, keepControlInView } from "./fields";
+import type { RequirementFilter, RequirementOrder, SourceReviewFilter } from "@/lib/requirement-workspace";
+import type { SourceKind } from "@/lib/requirements-types";
+import { Field, controlScrollMargins, inputStyle, keepControlInView, kinds } from "./fields";
+
+const controlStyle = `${inputStyle} min-h-11 font-normal`;
 
 interface FilterValues {
   search: string;
@@ -35,7 +38,6 @@ export function RequirementFilters({ value, onChange, order, onOrder, sourceName
   const { search, filter, sourceFilter } = value;
   const selected = sourceFilter && (sourceNames.get(sourceFilter) || "the selected source");
   const labelStyle = "min-w-0 text-xs font-medium text-ink-600";
-  const controlStyle = `${inputStyle} min-h-11 font-normal`;
   return (
     <div className={`space-y-3 rounded-xl border border-linen-400 bg-white p-4 ${controlScrollMargins}`} onFocus={keepControlInView}>
       <div>
@@ -89,6 +91,65 @@ export function RequirementFilters({ value, onChange, order, onOrder, sourceName
           onChange({ ...value, sourceFilter: "" });
           focusFilter(source.current);
         }}>Show all sources</Button>}
+      </div>
+    </div>
+  );
+}
+
+interface EvidenceFilterValues {
+  search: string;
+  kind: SourceKind | "";
+  review: SourceReviewFilter;
+}
+
+export const allEvidence: EvidenceFilterValues = { search: "", kind: "", review: "all" };
+
+interface EvidenceFiltersProps {
+  value: EvidenceFilterValues;
+  onChange: (value: EvidenceFilterValues) => void;
+  count: number;
+  total: number;
+  unexplored: number;
+}
+
+export function EvidenceFilters({ value, onChange, count, total, unexplored }: EvidenceFiltersProps) {
+  const searchRef = useRef<HTMLInputElement>(null);
+  const { search, kind, review } = value;
+  const filtered = Boolean(search || kind || review !== "all");
+
+  function reset() {
+    onChange(allEvidence);
+    focusFilter(searchRef.current);
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-linen-400 bg-white p-4">
+      <div className="grid gap-3 md:grid-cols-[1fr_1fr_1.2fr] xl:grid-cols-1">
+        <Field label="Find evidence by title">
+          <input ref={searchRef} type="search" className={controlStyle} value={search} onChange={event => onChange({ ...value, search: event.target.value })} />
+        </Field>
+        <Field label="Filter evidence by type">
+          <select className={controlStyle} value={kind} onChange={event => onChange({ ...value, kind: event.target.value as SourceKind | "" })}>
+            <option value="">All source types</option>
+            {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </Field>
+        <Field label="Show evidence">
+          <select className={controlStyle} value={review} onChange={event => onChange({ ...value, review: event.target.value as SourceReviewFilter })}>
+            <option value="all">All evidence</option>
+            <option value="unreviewed">Needs exploration ({unexplored})</option>
+            <option value="background">Kept as background</option>
+            <option value="linked">Linked to requirements</option>
+            <option value="unlinked">Without linked requirements</option>
+          </select>
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-linen-300 pt-3">
+        <p role="status" aria-atomic="true" className="text-sm text-ink-600">
+          <strong className="font-semibold tabular-nums">{count} of {total}</strong> {total === 1 ? "source" : "sources"}
+          {count === 0 && <span className="mt-1 block text-xs text-ink-500">No sources match these filters.</span>}
+        </p>
+        {filtered && <Button size="sm" variant="secondary" onClick={reset}>Show all evidence</Button>}
       </div>
     </div>
   );

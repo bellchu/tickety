@@ -25,12 +25,12 @@ import { SignOffDecisions } from "@/components/requirements/SignOffDecisions";
 import { DecisionLog } from "@/components/requirements/DecisionLog";
 import { AIRequirementReview } from "@/components/requirements/AIRequirementReview";
 import { AcceptanceCriteriaEditor } from "@/components/requirements/AcceptanceCriteriaEditor";
-import { RequirementFilters, allRequirements, focusFilter } from "@/components/requirements/RequirementFilters";
+import { EvidenceFilters, allEvidence, RequirementFilters, allRequirements, focusFilter } from "@/components/requirements/RequirementFilters";
 import { RequirementForm, useRequirementFormNavigation } from "@/components/requirements/RequirementForm";
 import { RequirementCard } from "@/components/requirements/RequirementCard";
-import { requirementRequestTypeLabels, type SourceReviewFilter, filterSources, orderRequirements, type RequirementOrder, reviewUnavailableReason, sourceRequirementCounts, blockedRequirementIds, filterRequirements, workspaceFocus } from "@/lib/requirement-workspace";
+import { requirementRequestTypeLabels, filterSources, orderRequirements, type RequirementOrder, reviewUnavailableReason, sourceRequirementCounts, blockedRequirementIds, filterRequirements, workspaceFocus } from "@/lib/requirement-workspace";
 import { api, APIError } from "@/lib/api";
-import type { SourceKind, BusinessRequirement, GatherSuggestions, RequirementAssistance, RequirementDraft, RequirementPriority, RequirementWorkspaceDetail } from "@/lib/requirements-types";
+import type { BusinessRequirement, GatherSuggestions, RequirementAssistance, RequirementDraft, RequirementPriority, RequirementWorkspaceDetail } from "@/lib/requirements-types";
 import { Button, ConfirmDialog } from "@/components/ui";
 import { LoginLink } from "@/components/layout/LoginLink";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
@@ -142,9 +142,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const sourceHeading = useRef<HTMLHeadingElement>(null);
   const [sourceFormOpen, setSourceFormOpen] = useState(() => Boolean(readRequirementSourceDraft(editorClient, userId, id)));
   const sourceFocusRequestRef = useRef<string | null>(null);
-  const [sourceSearch, setSourceSearch] = useState("");
-  const [sourceKindFilter, setSourceKindFilter] = useState<SourceKind | "">("");
-  const [sourceReviewFilter, setSourceReviewFilter] = useState<SourceReviewFilter>("all");
+  const [evidenceFilters, setEvidenceFilters] = useState(allEvidence);
   const [sourceView, setSourceView] = useState<{ id: string; focus?: { quote: string; reference: string } }>();
   const sourceViewing = sourceView?.id ?? "";
   const nextRequirement = useRef<string | null>(null);
@@ -152,7 +150,6 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const [order, setOrder] = useState<RequirementOrder>("recorded");
   const [filters, setFilters] = useState(allRequirements);
   const { filter, search, sourceFilter } = filters;
-  const evidenceSearch = useRef<HTMLInputElement>(null);
   const requirementSearch = useRef<HTMLInputElement>(null);
   const requirementHeading = useRef<HTMLHeadingElement>(null);
   const [draftAssumptions, setDraftAssumptions] = useState<string[]>(restored?.assumptions || []);
@@ -197,16 +194,14 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     setListWindow({ key: listKey, limit: visibleLimit + 20 });
   }
 
-  const sourceQuery = sourceSearch.trim().toLocaleLowerCase();
   const unexploredSourceCount = useMemo(() => filterSources(detail?.sources || [], "", "", "unreviewed", sourceCounts).length, [detail?.sources, sourceCounts]);
-  const visibleSources = useMemo(() => filterSources(detail?.sources || [], sourceQuery, sourceKindFilter, sourceReviewFilter, sourceCounts), [detail?.sources, sourceQuery, sourceKindFilter, sourceReviewFilter, sourceCounts]);
-  function resetEvidenceFilters() {
-    setSourceSearch("");
-    setSourceKindFilter("");
-    setSourceReviewFilter("all");
-  }
+  const visibleSources = useMemo(() => {
+    const { search, kind, review } = evidenceFilters;
+    return filterSources(detail?.sources || [], search, kind, review, sourceCounts);
+  }, [detail?.sources, evidenceFilters, sourceCounts]);
+
   function revealSource(sourceId: string, focus?: { quote: string; reference: string }) {
-    resetEvidenceFilters();
+    setEvidenceFilters(allEvidence);
     setSourceView({ id: sourceId, focus });
   }
   function jumpToSource(sourceId: string, focus?: { quote: string; reference: string }) {
@@ -411,13 +406,13 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           pending={pending}
           onSave={saveSource}
         />
-        {detail.sources.length > 0 && <div className="space-y-2">
-          <Field label="Find evidence by title"><input ref={evidenceSearch} type="search" className={inputStyle} value={sourceSearch} onChange={event => setSourceSearch(event.target.value)} /></Field>
-          <Field label="Filter evidence by type"><select className={inputStyle} value={sourceKindFilter} onChange={event => setSourceKindFilter(event.target.value as SourceKind | "")}><option value="">All source types</option>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
-          <Field label="Show evidence"><select className={inputStyle} value={sourceReviewFilter} onChange={event => setSourceReviewFilter(event.target.value as SourceReviewFilter)}><option value="all">All evidence</option><option value="unreviewed">Needs exploration ({unexploredSourceCount})</option><option value="background">Kept as background</option><option value="linked">Linked to requirements</option><option value="unlinked">Without linked requirements</option></select></Field>
-          {(sourceQuery || sourceKindFilter || sourceReviewFilter !== "all") && <p role="status" className="text-xs text-ink-400">{visibleSources.length} of {detail.sources.length} sources shown. Supporting context does not need a requirement.</p>}
-          {visibleSources.length === 0 && <Button size="sm" variant="ghost" onClick={() => { resetEvidenceFilters(); focusFilter(evidenceSearch.current); }}>Show all evidence</Button>}
-        </div>}
+        {detail.sources.length > 0 && <EvidenceFilters
+          value={evidenceFilters}
+          onChange={setEvidenceFilters}
+          count={visibleSources.length}
+          total={detail.sources.length}
+          unexplored={unexploredSourceCount}
+        />}
         {visibleSources.map(item => <div key={item.id} className="space-y-3 rounded-xl border border-linen-400 bg-white p-4">
           <button type="button" aria-expanded={sourceViewing === item.id} aria-controls={`source-content-${item.id}`} className="w-full rounded-md text-left focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setSourceView(sourceViewing === item.id ? undefined : { id: item.id })}>
             <span className="text-[10px] font-semibold uppercase tracking-wide text-clay-700">{kinds[item.kind]}</span><h3 className="mt-1 text-sm font-semibold text-ink-700 [overflow-wrap:anywhere]">{item.title}</h3>

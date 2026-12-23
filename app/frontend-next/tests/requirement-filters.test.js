@@ -4,11 +4,11 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { loadComponentTs } = require("./helpers/load-pure-ts");
 const { descendants } = require("./helpers/react-tree");
 
-const { allRequirements, RequirementFilters, focusFilter } = loadComponentTs("requirements/RequirementFilters.tsx", {
+const { allEvidence, EvidenceFilters, allRequirements, RequirementFilters, focusFilter } = loadComponentTs("requirements/RequirementFilters.tsx", {
   react: { useId: () => "search-help", useRef: current => ({ current }) },
   "react/jsx-runtime": require("react/jsx-runtime"),
   "@/components/ui": { Button: "button" },
-  "./fields": { inputStyle: "control", controlScrollMargins: "margins" },
+  "./fields": { Field: "label", kinds: { document: "Business document", email: "Email", sop: "SOP", transcript: "Meeting transcript" }, inputStyle: "control", controlScrollMargins: "margins" },
 });
 
 function render(value, count, total) {
@@ -58,4 +58,46 @@ test("changing fields is independent and a full reset focuses search without mod
     { search: "", filter: "all", sourceFilter: "s" },
     "priority", "focus", "center",
   ]);
+});
+
+function evidence(value, count, total) {
+  const events = [];
+  const tree = EvidenceFilters({ value, count, total, unexplored: 1, onChange: update => events.push(update) });
+  const search = descendants(tree, "input")[0].props;
+  const selects = descendants(tree, "select").map(node => node.props);
+  const status = descendants(tree, "p").find(node => node.props.role === "status");
+  const buttons = descendants(tree, "button");
+  return { events, search, selects, status, buttons };
+}
+
+test("every active evidence filter combination can reset to title search with or without matches", () => {
+  for (const search of ["", " supplier ", "   ", "引継ぎ"]) {
+    for (const kind of ["", "email", "sop", "transcript", "document"]) {
+      for (const review of ["all", "background", "unreviewed", "linked", "unlinked"]) {
+        const value = { search, kind, review };
+        const active = Boolean(search || kind || review !== "all");
+        for (const count of active ? [0, 1, 4] : [4]) {
+          const form = evidence(value, count, 4);
+          assert.equal(form.buttons.length, active ? 1 : 0);
+          assert.equal(form.status.props["aria-atomic"], "true");
+          assert.match(renderToStaticMarkup(form.status), new RegExp(count + " of 4"));
+          if (!active) continue;
+          form.search.ref.current = { focus: () => form.events.push("focus"), scrollIntoView: ({ block }) => form.events.push(block) };
+          assert.equal(form.buttons[0].props.children, "Show all evidence");
+          form.buttons[0].props.onClick();
+          assert.deepEqual(form.events, [{ search: "", kind: "", review: "all" }, "focus", "center"]);
+        }
+      }
+    }
+  }
+});
+
+test("the evidence filters update one field at a time and distinguish one source from many", () => {
+  const value = { search: "Supplier", kind: "email", review: "unlinked" };
+  const { search, selects, events, status } = evidence(value, 1, 1);
+  assert.match(renderToStaticMarkup(status), /1 of 1<\/strong> source</);
+  assert.equal(search.type, "search");
+  [search, ...selects].forEach((field, index) => field.onChange({ target: { value: ["", "sop", "linked"][index] } }));
+  assert.deepEqual(events, [{ ...value, search: "" }, { ...value, kind: "sop" }, { ...value, review: "linked" }]);
+  assert.deepEqual(allEvidence, { search: "", kind: "", review: "all" });
 });
