@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Clock3, Plus, Ticket as TicketIcon, Timer } from "lucide-react";
 import { Alert, Button, Dialog, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { TimeEntryList } from "@/components/time/TimeEntryList";
-import { TimeEntryActions } from "@/components/time/TimeEntryActions";
+import { OnlineSubmitActions } from "@/components/ui/OnlineSubmitActions";
 import { TimeSaveReview } from "@/components/time/TimeSaveReview";
 import { TimeReportFilter } from "@/components/time/TimeReportFilter";
 import { TicketSearchField } from "@/components/ticket/TicketSearchField";
@@ -344,7 +344,15 @@ function LogTimeDialog({ initialTicketId, review, onClose, onSubmit, pending, er
       title="Log time"
       dismissible={!pending}
       closeOnBackdrop={!pending}
-      footer={<TimeEntryActions entry={entry} pending={pending} onClose={onClose} onSubmit={onSubmit} />}
+      footer={<OnlineSubmitActions
+        value={entry}
+        label="Record time"
+        pendingLabel="Recording…"
+        offlineMessage="You’re offline. Reconnect to record time."
+        pending={pending}
+        onClose={onClose}
+        onSubmit={onSubmit}
+      />}
     >
       <fieldset disabled={pending} className="min-w-0 space-y-2 sm:space-y-4">
         {error && <Alert ref={focusRejection} tabIndex={-1} density="compact" variant="danger" title="Time entry rejected">{error.message}</Alert>}

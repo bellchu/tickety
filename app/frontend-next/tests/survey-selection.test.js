@@ -33,3 +33,19 @@ test("replacing search results cannot submit an ID which disappeared during the 
   assert.equal(refreshed.ticket, undefined);
   assert.equal(refreshed.delivery, null);
 });
+
+test("survey acceptance requires a saved receipt for this ticket and template", () => {
+  const { surveyAccepted } = loadPureTs("survey-selection.ts");
+  const requested = { ticketId: "T1", templateId: 1 };
+  for (const id of ["srv-01", "", undefined, 1]) {
+    for (const ticket_id of ["T1", "T2", undefined]) {
+      for (const template_id of [1, 2, null, "1"]) {
+        for (const delivery_status of ["accepted", "uncertain", "pending", "failed", "legacy", undefined]) {
+          const valid = id === "srv-01" && ticket_id === "T1" && template_id === 1 && delivery_status === "accepted";
+          assert.equal(surveyAccepted({ id, ticket_id, template_id, delivery_status }, requested), valid);
+        }
+      }
+    }
+  }
+  for (const value of [null, undefined, false, {}, []]) assert.equal(surveyAccepted(value, requested), false);
+});

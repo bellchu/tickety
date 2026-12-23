@@ -5,7 +5,8 @@ const { loadComponentTs } = require("./helpers/load-pure-ts");
 const { descendants } = require("./helpers/react-tree");
 
 const entry = { ticketId: "T2", description: "Confirmed access", minutes: 2 };
-const { TimeEntryActions } = loadComponentTs("time/TimeEntryActions.tsx", {
+const survey = { ticketId: "T2", templateId: 1 };
+const { OnlineSubmitActions } = loadComponentTs("ui/OnlineSubmitActions.tsx", {
   react: {
     useId: () => "connection",
     useSyncExternalStore(subscribe, read) {
@@ -16,41 +17,43 @@ const { TimeEntryActions } = loadComponentTs("time/TimeEntryActions.tsx", {
   "react/jsx-runtime": require("react/jsx-runtime"),
   "@tanstack/react-query": { onlineManager },
   "lucide-react": { WifiOff: "svg" },
-  "@/components/ui": { Button: "button" },
+  "./Button": { Button: "button" },
 });
 
 function render(draft, pending, onSubmit) {
-  const tree = TimeEntryActions({ entry: draft, pending, onSubmit });
-  const [cancel, record] = descendants(tree, "button").map(button => button.props);
+  const tree = OnlineSubmitActions({
+    value: draft, pending, onSubmit, label: "Submit", pendingLabel: "Submitting…", offlineMessage: "Reconnect to submit.",
+  });
+  const [cancel, submit] = descendants(tree, "button").map(button => button.props);
   const [status] = descendants(tree, "p");
   assert.equal(status.props.role, "status");
-  return { cancel, record, status: status.props };
+  return { cancel, submit, status: status.props };
 }
 
-test("an offline draft stays editable and only an explicit online submission records time", t => {
+test("time entries and surveys stay editable offline and require a fresh online submission", t => {
   const initial = onlineManager.isOnline();
   t.after(() => onlineManager.setOnline(initial));
-  for (const draft of [entry, null]) {
+  for (const draft of [entry, survey, null]) {
     for (const pending of [true, false]) {
       for (const atRender of [true, false]) {
         for (const atClick of [true, false]) {
           const sent = [];
           onlineManager.setOnline(atRender);
-          const { cancel, record, status } = render(draft, pending, input => sent.push(input));
+          const { cancel, submit, status } = render(draft, pending, input => sent.push(input));
           assert.equal(cancel.disabled, pending);
-          assert.equal(record.disabled, !draft);
-          assert.equal(Boolean(record["aria-disabled"]), !draft || pending || !atRender);
-          assert.equal(record.pending, pending);
-          assert.equal(record["aria-describedby"], atRender ? undefined : status.id);
+          assert.equal(submit.disabled, !draft);
+          assert.equal(Boolean(submit["aria-disabled"]), !draft || pending || !atRender);
+          assert.equal(submit.pending, pending);
+          assert.equal(submit["aria-describedby"], atRender ? undefined : status.id);
           if (!atRender) {
-            assert.match(status.children.props.children[1], pending ? /Waiting for confirmation/ : /Reconnect to record time/);
+            assert.match(status.children.props.children[1], pending ? /Waiting for confirmation/ : /Reconnect to submit/);
           }
           onlineManager.setOnline(atClick);
-          record.onClick();
+          submit.onClick();
           onlineManager.setOnline(true);
-          assert.deepEqual(sent, draft && !pending && atRender && atClick ? [entry] : []);
+          assert.deepEqual(sent, draft && !pending && atRender && atClick ? [draft] : []);
           if (!pending && draft) {
-            render(draft, false, input => sent.push(input)).record.onClick();
+            render(draft, false, input => sent.push(input)).submit.onClick();
             assert.equal(sent.length, atRender && atClick ? 2 : 1);
           }
         }

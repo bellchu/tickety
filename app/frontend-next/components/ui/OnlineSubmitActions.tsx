@@ -1,28 +1,33 @@
 "use client";
 
-import { useId, useSyncExternalStore } from "react";
+import { useId, useSyncExternalStore, type ReactNode } from "react";
 import { onlineManager } from "@tanstack/react-query";
 import { WifiOff } from "lucide-react";
-import { Button } from "@/components/ui";
-import type { TimeEntryInput } from "@/lib/time-entry";
+import { Button } from "./Button";
 
-interface TimeEntryActionsProps {
-  entry: TimeEntryInput | null;
+interface OnlineSubmitActionsProps<T> {
+  value: T | null;
+  label: string;
+  pendingLabel: string;
+  offlineMessage: string;
+  leadingIcon?: ReactNode;
   pending: boolean;
   onClose: () => void;
-  onSubmit: (entry: TimeEntryInput) => void;
+  onSubmit: (value: T) => void;
 }
 
 function isOnline() {
   return onlineManager.isOnline();
 }
 
-export function TimeEntryActions({ entry, pending, onClose, onSubmit }: TimeEntryActionsProps) {
+export function OnlineSubmitActions<T extends object>({
+  value, label, pendingLabel, offlineMessage, leadingIcon, pending, onClose, onSubmit,
+}: OnlineSubmitActionsProps<T>) {
   const online = useSyncExternalStore(onlineManager.subscribe, isOnline, () => true);
   const statusId = useId();
-  const canRecord = online && !pending && entry !== null;
-  const record = () => {
-    if (canRecord && isOnline()) onSubmit(entry);
+  const canSubmit = online && !pending && value !== null;
+  const submit = () => {
+    if (canSubmit && isOnline()) onSubmit(value);
   };
 
   return (
@@ -30,20 +35,21 @@ export function TimeEntryActions({ entry, pending, onClose, onSubmit }: TimeEntr
       <p id={statusId} role="status" className="flex min-w-0 flex-1 basis-48 items-center gap-2 text-xs leading-5 text-ink-600 empty:hidden">
         {!online && <>
           <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-          {pending ? "Offline. Waiting for confirmation." : "You’re offline. Reconnect to record time."}
+          {pending ? "Offline. Waiting for confirmation." : offlineMessage}
         </>}
       </p>
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
         <Button
-          onClick={record}
+          onClick={submit}
+          leadingIcon={leadingIcon}
           aria-describedby={online ? undefined : statusId}
-          aria-disabled={!canRecord || undefined}
+          aria-disabled={!canSubmit || undefined}
           className={!online && !pending ? "cursor-not-allowed bg-ink-500 hover:bg-ink-500" : undefined}
           pending={pending}
-          pendingLabel="Recording…"
-          disabled={!entry}
-        >Record time</Button>
+          pendingLabel={pendingLabel}
+          disabled={value === null}
+        >{label}</Button>
       </div>
     </div>
   );

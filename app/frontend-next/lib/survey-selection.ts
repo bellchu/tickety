@@ -1,4 +1,15 @@
-import type { SurveyTemplate, Ticket } from "./types";
+import type { SurveyOut, SurveyTemplate, Ticket } from "./types";
+
+export interface SurveyDelivery {
+  ticketId: string;
+  templateId: number;
+}
+
+export function surveyAccepted(receipt: SurveyOut | null | undefined, requested: SurveyDelivery) {
+  return typeof receipt?.id === "string" && receipt.id.trim().length > 0 &&
+    receipt.delivery_status === "accepted" &&
+    receipt.ticket_id === requested.ticketId && receipt.template_id === requested.templateId;
+}
 
 interface SurveySelection {
   tickets: Ticket[];

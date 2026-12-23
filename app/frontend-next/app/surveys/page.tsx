@@ -6,8 +6,9 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { BarChart3, MessageSquareHeart, Send, Star } from "lucide-react";
 import { Alert, Badge, Button, DataListCard, DataTable, DataTableViewport, Dialog, EmptyState, ErrorState, ListText, Skeleton } from "@/components/ui";
 import { TicketSearchField } from "@/components/ticket/TicketSearchField";
-import { api } from "@/lib/api";
-import { surveySelection } from "@/lib/survey-selection";
+import { OnlineSubmitActions } from "@/components/ui/OnlineSubmitActions";
+import { api, APIError } from "@/lib/api";
+import { surveyAccepted, surveySelection, type SurveyDelivery } from "@/lib/survey-selection";
 import { ticketSearchState } from "@/lib/ticket-search";
 import { canManageOperationalRecords } from "@/lib/auth";
 import { formatLocalDateTime } from "@/lib/date-time";
@@ -16,6 +17,10 @@ import { PageFrame, PageHeader, SummaryStrip } from "@/components/layout/PageLay
 
 function formatDate(value: string | null) {
   return formatLocalDateTime(value, { dateStyle: "medium" }, "—");
+}
+
+function focusSendError(element: HTMLDivElement | null) {
+  element?.focus();
 }
 
 export default function SurveysPage() {
@@ -35,7 +40,12 @@ export default function SurveysPage() {
   const templatesQuery = useQuery({ queryKey: ["surveyTemplates"], queryFn: api.getSurveyTemplates, enabled: canManage });
   const emailStatusQuery = useQuery({ queryKey: ["email-status"], queryFn: api.getEmailStatus, enabled: canManage, retry: false });
   const sendMutation = useMutation({
-    mutationFn: ({ ticketId, templateId }: { ticketId: string; templateId: number }) => api.sendSurvey(ticketId, templateId),
+    networkMode: "always",
+    retry: false,
+    mutationFn: async (delivery: SurveyDelivery) => {
+      const receipt = await api.sendSurvey(delivery.ticketId, delivery.templateId);
+      if (!surveyAccepted(receipt, delivery)) throw new Error("Survey delivery not confirmed");
+    },
     onSuccess: () => {
       setFormOpen(false);
       setNotice(true);
@@ -89,7 +99,7 @@ export default function SurveysPage() {
         open={formOpen}
         templates={templatesQuery.data ?? []}
         emailConfigured={emailStatusQuery.data?.configured === true}
-        dependenciesLoading={templatesQuery.isLoading || emailStatusQuery.isLoading}
+        dependenciesLoading={templatesQuery.isPending || emailStatusQuery.isPending}
         dependenciesError={templatesQuery.isError || emailStatusQuery.isError}
         dependenciesRetrying={templatesQuery.isFetching || emailStatusQuery.isFetching}
         onRetryDependencies={() => { void templatesQuery.refetch(); void emailStatusQuery.refetch(); }}
@@ -122,9 +132,9 @@ interface SendSurveyDialogProps {
   dependenciesRetrying: boolean;
   onRetryDependencies: () => void;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (selection: { ticketId: string; templateId: number }) => void;
+  onSubmit: (selection: SurveyDelivery) => void;
   pending: boolean;
-  error: unknown;
+  error: Error | null;
 }
 
 function SendSurveyDialog({
@@ -145,9 +155,10 @@ function SendSurveyDialog({
     }),
     enabled: open && search.ready,
   });
-  const ticketError = search.ready && ticketsQuery.isError;
-  const loading = !search.error && (!search.ready || ticketsQuery.isLoading);
   const page = search.ready && ticketsQuery.isSuccess ? ticketsQuery.data : undefined;
+  const waitingForTickets = search.ready && ticketsQuery.isPaused && !page;
+  const ticketError = search.ready && !waitingForTickets && ticketsQuery.isError;
+  const loading = !search.error && (!search.ready || ticketsQuery.isLoading);
   const tickets = page?.tickets ?? [];
   const ticketHasMore = page?.hasMore;
   const { ticket, template, activeTemplates, delivery } = surveySelection({
@@ -155,11 +166,12 @@ function SendSurveyDialog({
     ready: emailConfigured && !dependenciesError && !dependenciesLoading && !dependenciesRetrying && !ticketsQuery.isFetching && !pending,
   });
   const ticketPrompt = search.error ? "Check your search"
+    : waitingForTickets ? "Reconnect to load tickets"
     : loading ? "Searching tickets…"
     : ticketError ? "Tickets unavailable"
     : tickets.length ? "Select a ticket"
     : "No resolved tickets found";
-  const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
+  const rejected = error instanceof APIError && error.status >= 400 && error.status < 500 && error.status !== 408;
 
   return (
     <Dialog
@@ -168,15 +180,23 @@ function SendSurveyDialog({
       title="Send survey"
       dismissible={!pending}
       closeOnBackdrop={!pending}
-      footer={<>
-        <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>Cancel</Button>
-        <Button leadingIcon={<Send className="h-4 w-4" />} onClick={() => { if (delivery) onSubmit(delivery); }} pending={pending} pendingLabel="Sending…" disabled={!delivery}>
-          Send survey
-        </Button>
-      </>}
+      footer={<OnlineSubmitActions
+        value={delivery}
+        label="Send survey"
+        pendingLabel="Sending…"
+        offlineMessage="You’re offline. Reconnect to send the survey."
+        leadingIcon={<Send className="h-4 w-4" />}
+        pending={pending}
+        onClose={() => onOpenChange(false)}
+        onSubmit={onSubmit}
+      />}
     >
       <fieldset disabled={pending} className="min-w-0 space-y-2.5 sm:space-y-4">
-        {errorMessage && <Alert variant="danger" title="Survey could not be sent">{errorMessage}</Alert>}
+        {error && (
+          <Alert ref={focusSendError} tabIndex={-1} variant="danger" title={rejected ? "Survey could not be sent" : "Survey delivery unconfirmed"}>
+            {rejected ? error.message : "Check the delivery ledger before sending again to avoid a duplicate survey."}
+          </Alert>
+        )}
         {dependenciesError && (
           <Alert variant="danger" title="Survey options are unavailable" action={<Button size="sm" variant="ghost" onClick={onRetryDependencies} pending={dependenciesRetrying} pendingLabel="Retrying…">Retry</Button>}>
             Templates and email readiness must be verified before sending.
@@ -206,7 +226,7 @@ function SendSurveyDialog({
             {ticket ? ""
               : ticketHasMore ? "Showing the first 50 matches. Refine your search to find older tickets."
               : page ? `${tickets.length} resolved ${tickets.length === 1 ? "ticket" : "tickets"} found`
-              : loading ? ticketPrompt : ""}
+              : loading || waitingForTickets ? ticketPrompt : ""}
           </p>
         </div>
         <label className="block">
