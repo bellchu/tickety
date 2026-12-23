@@ -29,6 +29,7 @@ import { requirementRequestTypeLabels, type SourceReviewFilter, filterSources, o
 import { api, APIError } from "@/lib/api";
 import type { SourceKind, BusinessRequirement, GatherSuggestions, RequirementAssistance, RequirementDraft, RequirementPriority, RequirementWorkspaceDetail } from "@/lib/requirements-types";
 import { Button, ConfirmDialog } from "@/components/ui";
+import { LoginLink } from "@/components/layout/LoginLink";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 import { formatLocalDateTime } from "@/lib/date-time";
 
@@ -89,7 +90,27 @@ function RequirementsContent() {
   }
 
   if (auth.isPending) return <p role="status">Checking access…</p>;
-  if (!allowed) return <PageFrame><PageHeader title="Requirements" description="Sign in with an active operations account to work with business requirements." /><ErrorMessage error={auth.error} /></PageFrame>;
+  if (!allowed) {
+    const needsSignIn = auth.isSuccess && auth.data.auth_kind === "demo_fallback";
+    const description = auth.isError ? "We couldn’t check your access to requirements."
+      : !needsSignIn ? "An active agent, supervisor, or administrator account is required."
+      : selected ? "Sign in with your operations account to open this initiative."
+      : "Sign in with your operations account to view and create initiatives.";
+    return (
+      <PageFrame>
+        <PageHeader
+          eyebrow="Business operations"
+          icon={<ClipboardList size={16} />}
+          title="Requirements"
+          description={description}
+          actions={needsSignIn && (
+            <LoginLink label="Sign in to continue" className="min-h-11 border-transparent bg-ink-700 px-4 text-white shadow-sm hover:bg-ink-600" />
+          )}
+        />
+        <ErrorMessage error={auth.error} />
+      </PageFrame>
+    );
+  }
   if (selected) return <Workspace key={`${auth.data.id}:${selected}`} userId={auth.data.id} id={selected} canAI={auth.data?.app_mode === "production" || auth.data?.role.toLowerCase() === "admin"} onBack={() => setSelected(null)} />;
 
   return <PageFrame>

@@ -1,9 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { LogIn } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+function workspaceDestination(pathname: string, params: Pick<URLSearchParams, "get">) {
+  const keys = pathname === "/agent" ? ["scope", "team", "folder", "ticket"]
+    : pathname === "/requirements" ? ["initiative"] : [];
+  const selection = new URLSearchParams();
+  for (const key of keys) {
+    const value = params.get(key);
+    if (value) selection.set(key, value);
+  }
+  return selection.size ? `${pathname}?${selection}` : pathname;
+}
 
 export function LoginLink({
   label = "Sign in",
@@ -17,7 +28,8 @@ export function LoginLink({
   className?: string;
 }) {
   const pathname = usePathname();
-  const destination = nextPath ?? pathname;
+  const params = useSearchParams();
+  const destination = nextPath ?? workspaceDestination(pathname, params);
   const href = `/login?next=${encodeURIComponent(destination)}`;
 
   return (
