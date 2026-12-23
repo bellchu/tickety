@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Clock3, Plus, Ticket as TicketIcon, Timer } from "lucide-react";
 import { Alert, Button, Dialog, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { TimeEntryList } from "@/components/time/TimeEntryList";
+import { TimeEntryActions } from "@/components/time/TimeEntryActions";
 import { TimeSaveReview } from "@/components/time/TimeSaveReview";
 import { TimeReportFilter } from "@/components/time/TimeReportFilter";
 import { SearchField } from "@/components/ui/SearchField";
@@ -58,6 +59,7 @@ export default function TimePage() {
   const author = meQuery.data?.id;
   const createMutation = useMutation({
     retry: false,
+    networkMode: "always",
     mutationFn: async (input: TimeEntryInput) => {
       if (!author) throw new Error("Session unavailable");
       const receipt = await api.createTimeEntry(input.ticketId, input.description, input.minutes);
@@ -129,7 +131,11 @@ export default function TimePage() {
       />
 
       <section ref={summaryRef} tabIndex={-1} aria-label="Time summary" aria-busy={summaryQuery.isFetching}>
-        {summaryQuery.isError ? (
+        {summaryQuery.isPaused ? (
+          <Alert density="compact" title="Time summary offline">
+            Totals will load when you reconnect.
+          </Alert>
+        ) : summaryQuery.isError ? (
           <Alert
             variant="warning"
             density="compact"
@@ -299,9 +305,11 @@ function LogTimeDialog({ review, onClose, onSubmit, pending, error }: LogTimeDia
   });
   const page = search.ready && ticketQuery.isSuccess ? ticketQuery.data : undefined;
   const tickets = page?.tickets ?? [];
-  const lookupFailed = search.ready && ticketQuery.isError;
+  const waitingForTickets = search.ready && ticketQuery.isPaused && !page;
+  const lookupFailed = search.ready && !waitingForTickets && ticketQuery.isError;
   const searching = !search.error && (!search.ready || ticketQuery.isFetching);
   const prompt = search.error ? "Check your search"
+    : waitingForTickets ? "Reconnect to load tickets"
     : searching ? "Searching tickets…"
     : lookupFailed ? "Tickets unavailable"
     : tickets.length ? "Select a ticket" : "No tickets found";
@@ -319,10 +327,7 @@ function LogTimeDialog({ review, onClose, onSubmit, pending, error }: LogTimeDia
       title="Log time"
       dismissible={!pending}
       closeOnBackdrop={!pending}
-      footer={<div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>
-        <Button onClick={() => { if (entry) onSubmit(entry); }} pending={pending} pendingLabel="Recording…" disabled={!entry}>Record time</Button>
-      </div>}
+      footer={<TimeEntryActions entry={entry} pending={pending} onClose={onClose} onSubmit={onSubmit} />}
     >
       <fieldset disabled={pending} className="min-w-0 space-y-2 sm:space-y-4">
         {error && <Alert ref={focusRejection} tabIndex={-1} density="compact" variant="danger" title="Time entry rejected">{error.message}</Alert>}
@@ -349,7 +354,7 @@ function LogTimeDialog({ review, onClose, onSubmit, pending, error }: LogTimeDia
             </select>
           </label>
           <p role="status" className="mt-1 text-xs text-ink-500 empty:mt-0 [overflow-wrap:anywhere]">
-            {searching ? prompt
+            {searching || waitingForTickets ? prompt
               : ticket ? ""
               : page?.hasMore ? "Showing the first 25 matches."
               : page ? `${tickets.length} ${tickets.length === 1 ? "ticket" : "tickets"} found` : ""}
