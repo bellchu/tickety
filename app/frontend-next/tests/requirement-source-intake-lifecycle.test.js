@@ -16,7 +16,19 @@ function intake(client) {
     './BoundedText': loadComponentTs('requirements/BoundedText.tsx', {
       'react/jsx-runtime': require('react/jsx-runtime'), '@/lib/requirement-text': loadPureTs('requirement-text.ts'),
     }),
-    react: { ...React, useEffect() {}, useMemo: compute => compute(), useState: initial => { const index = cursor++; if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial; return [state[index], value => { state[index] = value; }]; } },
+    react: {
+      ...React,
+      useRef: current => {
+        const index = cursor++;
+        return state[index] ??= { current };
+      },
+      useMemo: compute => compute(),
+      useState: initial => {
+        const index = cursor++;
+        if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+        return [state[index], value => { state[index] = value; }];
+      },
+    },
     'react/jsx-runtime': require('react/jsx-runtime'),
     '@tanstack/react-query': { useQueryClient: () => client },
     '@/lib/requirement-text': loadPureTs('requirement-text.ts'),
@@ -167,5 +179,93 @@ test('file and text fields describe their own limits', () => {
       const messages = ids.map(id => descendants(tree, 'p').find(node => node.props.id === id).props.children);
       assert.ok(messages.join(' ').includes(hint));
     }
+  } finally { client.clear(); }
+});
+
+function focusTarget() {
+  const events = [];
+  return {
+    events,
+    focus: () => events.push('focus'),
+    scrollIntoView: ({ block }) => events.push(block),
+  };
+}
+
+test('import feedback keeps keyboard focus through success and failure unless the user moved away', async () => {
+  for (const outcome of [preview, new Error('Invalid source')]) {
+    for (const moved of [false, true]) {
+      const client = new QueryClient();
+      try {
+        const form = intake(client);
+        form.select();
+        const waiting = descendants(form.render(), 'p').find(p => p.props.role === 'status');
+        const target = focusTarget();
+        waiting.props.ref(target);
+        assert.deepEqual(target.events, ['focus', 'center']);
+        if (moved) waiting.props.onBlur();
+        await form.finish(outcome);
+        const role = outcome === preview ? 'status' : 'alert';
+        const result = descendants(form.render(), 'p').find(p => p.props.role === role && p.props.tabIndex === -1);
+        const next = focusTarget();
+        result.props.ref(next);
+        result.props.ref(next);
+        assert.deepEqual(next.events, moved ? [] : ['focus', 'center']);
+        assert.equal(descendants(form.render(), 'textarea')[0].props.value, outcome === preview ? preview.content : '');
+      } finally { client.clear(); }
+    }
+  }
+});
+
+test('source edits survive navigation immediately and discard returns to the file control only once', () => {
+  const client = new QueryClient();
+  try {
+    const form = intake(client);
+    descendants(form.render(), 'textarea')[0].props.onChange({ target: { value: 'An unsaved interview' } });
+    descendants(form.render(), 'select')[0].props.onChange({ target: { value: 'transcript' } });
+    const draft = drafts.readRequirementSourceDraft(client, 'owner', 'w1');
+    assert.deepEqual(draft, { title: '', kind: 'transcript', content: 'An unsaved interview', warnings: [] });
+    const trigger = descendants(form.render(), 'button').find(node => node.props.children === 'Discard source draft');
+    trigger.props.onClick();
+    const dialog = () => descendants(form.render(), 'dialog').find(node => node.props.title === 'Discard source draft?');
+    dialog().props.onOpenChange(false);
+    assert.deepEqual(drafts.readRequirementSourceDraft(client, 'owner', 'w1'), draft);
+    trigger.props.onClick();
+    dialog().props.onConfirm();
+    assert.equal(drafts.readRequirementSourceDraft(client, 'owner', 'w1'), undefined);
+    const file = descendants(form.render(), 'input').find(node => node.props.type === 'file');
+    const target = focusTarget();
+    file.props.ref(target);
+    file.props.ref(target);
+    assert.deepEqual(target.events, ['focus', 'center']);
+  } finally { client.clear(); }
+});
+
+test('a failed import cannot reintroduce a message after the tab draft was cleared', async () => {
+  const client = new QueryClient();
+  try {
+    const form = intake(client);
+    form.select();
+    client.clear();
+    await form.finish(new Error('Sign-out happened during preview'));
+    assert.equal(descendants(form.render(), 'p').some(node => node.props.role === 'alert'), false);
+    assert.equal(drafts.readRequirementSourceDraft(client, 'owner', 'w1'), undefined);
+  } finally { client.clear(); }
+});
+
+test('an overlong imported title stays editable with its own Unicode-aware correction', async () => {
+  const client = new QueryClient();
+  try {
+    const form = intake(client);
+    form.select();
+    const title = '😀'.repeat(201);
+    await form.finish({ ...preview, title });
+    const titleField = () => descendants(form.render(), 'label').find(node => node.props.label === 'Source title').props.children;
+    assert.equal(titleField().props.value, title);
+    const hint = titleField().props['aria-describedby'];
+    assert.ok(hint);
+    assert.ok(descendants(form.render(), 'p').some(p => p.props.id === hint && p.props.children.includes('200')));
+    titleField().props.onChange({ target: { value: '😀'.repeat(200) } });
+    assert.equal(titleField().props['aria-describedby'], undefined);
+    assert.deepEqual(drafts.readRequirementSourceDraft(client, 'owner', 'w1'), { ...preview, title: '😀'.repeat(200) });
   } finally { client.clear(); }
 });
