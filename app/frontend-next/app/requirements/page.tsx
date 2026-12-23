@@ -133,7 +133,8 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const editorClient = useQueryClient();
   const [restored] = useState(() => readRequirementEditor(editorClient, userId, id));
   const query = useQuery({ queryKey: ["requirement-workspace", id], queryFn: () => api.getRequirementWorkspace(id) });
-  const [historyItem, setHistoryItem] = useState<string | null>(null);
+  const [historyItem, setHistoryItem] = useState<{ id: string } | null>(null);
+  const historyOpener = useRef<HTMLButtonElement | null>(null);
   const [decisionsOpen, setDecisionsOpen] = useState(() => Boolean(readRequirementDecisionDraft(editorClient, userId, id)));
   const [decisionScope, setDecisionScope] = useState("");
   const [decisionRequest, setDecisionRequest] = useState<{ id: string; includeRecorded?: boolean } | null>(null);
@@ -320,6 +321,21 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const currentReview = reviewing ? detail.requirements.find(item => item.id === reviewing.id) : undefined;
   const reviewIssue = reviewing ? reviewUnavailableReason(reviewing, currentReview, blockedIds.has(reviewing.id)) : null;
 
+  function openHistory(id: string, trigger: HTMLButtonElement) {
+    historyOpener.current = trigger;
+    setHistoryItem({ id });
+  }
+
+  function listTitleRef(title: HTMLHeadingElement | null) {
+    requirementHeading.current = title;
+    const trigger = historyOpener.current;
+    if (!title || historyItem || !trigger) return;
+    historyOpener.current = null;
+    const target = trigger.isConnected && !trigger.disabled ? trigger : title;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: target === title ? "start" : "center" });
+  }
+
   function openDecisions(scope: string, decisionId = "") {
     setDecisionScope(scope);
     setDecisionRequest({ id: decisionId, includeRecorded: !decisionId });
@@ -441,7 +457,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
       <section className="min-w-0 space-y-5" aria-label="Requirements and decisions">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 id="requirement-list" ref={requirementHeading} tabIndex={-1} className="scroll-mt-20 rounded-md text-lg font-semibold text-ink-700 lg:scroll-mt-5">Requirements & decisions</h2>
+            <h2 id="requirement-list" ref={listTitleRef} tabIndex={-1} className="scroll-mt-20 rounded-md text-lg font-semibold text-ink-700 lg:scroll-mt-5">Requirements & decisions</h2>
             <p className="mt-1 text-xs text-ink-400">{questions ? `${questions} ${questions === 1 ? "item needs" : "items need"} clarification` : "Keep the evidence, decision and delivery story together"}</p>
           </div>
           <Button ref={newButtonRef} leadingIcon={<Plus size={15} />} disabled={!detail.sources.length || Boolean(pending)} onClick={() => switchEditor(() => edit())}>New requirement</Button>
@@ -457,7 +473,15 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           total={detail.requirements.length}
         />
     {canAI && detail.requirements.length >= 2 && <CrossReviewPanel workspaceId={id} items={detail.requirements} onQuestion={trackQuestion} />}
-    {historyItem && <RequirementHistoryPanel onDecisions={() => openDecisions(historyItem)} sourceNames={sourceNames} key={historyItem} workspaceId={id} itemId={historyItem} revision={detail.requirements.find(item => item.id === historyItem)?.revision || 0} onClose={() => setHistoryItem(null)} />}
+    {historyItem && <RequirementHistoryPanel
+      key={historyItem.id}
+      workspaceId={id}
+      request={historyItem}
+      sourceNames={sourceNames}
+      revision={detail.requirements.find(item => item.id === historyItem.id)?.revision || 0}
+      onDecisions={() => openDecisions(historyItem.id)}
+      onClose={() => setHistoryItem(null)}
+    />}
     {gathered && <section className={`${panelStyle} space-y-4`} aria-label="AI gathering suggestions">
       <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">AI gathering suggestions</h2><Button variant="ghost" onClick={() => setGathered(null)}>Dismiss suggestions</Button></div>
       <p className="text-xs text-ink-400">{gathered.model} · {detail.sources.find(item => item.id === gathered.source_id)?.title}</p>
@@ -514,7 +538,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
         {draftAssumptions.length > 0 && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800"><strong>Resolve these assumptions while reviewing</strong><ul className="list-disc pl-5">{draftAssumptions.map((item, index) => <li key={index}>{item}<Button size="sm" variant="ghost" onClick={() => trackQuestion(item, editing?.id || null)}>Track assumption</Button></li>)}</ul></div>}
         {editing && editOutdated && <div role="alert" className="space-y-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
           <p>{currentEdit ? `You started from revision ${editing.revision}; revision ${currentEdit.revision} is now saved.` : "This requirement is no longer available."} Your edits are preserved. Copy any wording you want to keep before loading another version.</p>
-          {currentEdit && <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => setHistoryItem(editing.id)}>Compare change history</Button><Button size="sm" variant="secondary" disabled={Boolean(pending)} onClick={() => switchEditor(() => edit(currentEdit))}>Load latest saved version</Button></div>}
+          {currentEdit && <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={event => openHistory(editing.id, event.currentTarget)}>Compare change history</Button><Button size="sm" variant="secondary" disabled={Boolean(pending)} onClick={() => switchEditor(() => edit(currentEdit))}>Load latest saved version</Button></div>}
         </div>}
         {editing?.status === "validated" && <p className="text-sm text-amber-700">Saving changes resets validation and removes the existing user story. Review the updated requirement again.</p>}
         <Field label="Evidence source">
@@ -567,7 +591,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           onDecisions={() => openDecisions(row.id)}
           onEvidence={() => jumpToSource(row.source_id, { quote: row.evidence_quote, reference: row.reference })}
           onEdit={() => switchEditor(() => edit(row))}
-          onHistory={() => setHistoryItem(row.id)}
+          onHistory={trigger => openHistory(row.id, trigger)}
           onReview={() => run(`review-${row.id}`, async () => { setAssistance(null); setAssistance({ item: row, result: await api.assistRequirement(id, row, "review") }); }, undefined, false)}
           onSignOff={() => signOff(row)}
           onCreateStory={() => run(row.id, () => api.createRequirementStory(id, row))}

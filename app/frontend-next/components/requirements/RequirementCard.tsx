@@ -22,7 +22,7 @@ export function RequirementCard({
   onDecisions: () => void;
   onEvidence: () => void;
   onEdit: () => void;
-  onHistory: () => void;
+  onHistory: (trigger: HTMLButtonElement) => void;
   onReview: () => void;
   onSignOff: () => void;
   onCreateStory: () => void;
@@ -63,7 +63,7 @@ export function RequirementCard({
         </details>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" disabled={busy} onClick={onEdit}>Edit</Button>
-          <Button size="sm" variant="ghost" onClick={onHistory}>History</Button>
+          <Button size="sm" variant="ghost" onClick={event => onHistory(event.currentTarget)}>History</Button>
           <a href="#business-decisions" onClick={onDecisions} className="inline-flex items-center px-3 text-sm font-medium text-clay-700 underline underline-offset-2">Related decisions</a>
           {canAI && <Button size="sm" variant="ghost" leadingIcon={<Sparkles size={14} />} pending={pending === `review-${item.id}`} disabled={busy} onClick={onReview}>Get AI perspective</Button>}
           {!deferred && (item.status === "draft" ? (
