@@ -8,6 +8,7 @@ import { Footer } from "@/components/layout/Footer";
 import { LoginLink } from "@/components/layout/LoginLink";
 import { Sidebar, SidebarTrigger } from "@/components/layout/Sidebar";
 import { TicketyLogo } from "@/components/layout/TicketyLogo";
+import { Button } from "@/components/ui";
 import { api, APIError, queryClient } from "@/lib/api";
 import { getCurrentNavigationItem } from "@/lib/navigation";
 import type { AuthContext } from "@/lib/types";
@@ -32,87 +33,102 @@ function crossesAuthorizationBoundary(previous: AuthContext, next: AuthContext) 
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  return <SessionGate key={pathname} pathname={pathname}>{children}</SessionGate>;
+}
+
+function SessionGate({ pathname, children }: { pathname: string; children: React.ReactNode }) {
   const router = useRouter();
-  const [authState, setAuthState] = useState<"checking" | "authenticated" | "error">("checking");
-  const [authContext, setAuthContext] = useState<AuthContext | null>(null);
-  const [authAttempt, setAuthAttempt] = useState(0);
+  const [session, setSession] = useState<"checking" | "retrying" | "error" | AuthContext>("checking");
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const focusContent = useRef(false);
   const navigationRef = useRef<HTMLDialogElement>(null);
-  const currentNavigationItem = getCurrentNavigationItem(pathname);
+  const checking = session === "checking" || session === "retrying";
 
   useEffect(() => {
     if (isPublicRoute(pathname)) {
-      // Login is a user-isolation boundary. No data from the previous session
-      // may survive into the next SPA navigation.
       queryClient.clear();
-      setAuthContext(null);
-      setAuthState("authenticated");
       return;
     }
+    if (!checking) return;
 
     let cancelled = false;
-    setAuthState("checking");
     api.getAuthMe()
       .then((context) => {
-        if (!cancelled) {
-          const previous = queryClient.getQueryData<AuthContext>(["auth-me"]);
-          if (previous && crossesAuthorizationBoundary(previous, context)) {
-            queryClient.clear();
-          }
-          queryClient.setQueryData(["auth-me"], context);
-          setAuthContext(context);
-          setAuthState("authenticated");
+        if (cancelled) return;
+        const previous = queryClient.getQueryData<AuthContext>(["auth-me"]);
+        if (previous && crossesAuthorizationBoundary(previous, context)) {
+          queryClient.clear();
         }
+        queryClient.setQueryData(["auth-me"], context);
+        focusContent.current = retryButton.current?.matches(":focus") ?? false;
+        setSession(context);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        // Never let a previously privileged identity survive a failed access
-        // check in the shared query cache.
         queryClient.clear();
-        setAuthContext(null);
         if (error instanceof APIError && error.status === 401) {
           const destination = `${window.location.pathname}${window.location.search}`;
           router.replace(`/login?next=${encodeURIComponent(destination)}`);
           return;
         }
-        setAuthState("error");
+        setSession("error");
       });
     return () => {
       cancelled = true;
     };
-  }, [authAttempt, pathname, router]);
+  }, [checking, pathname, router]);
 
   if (isPublicRoute(pathname)) return <>{children}</>;
 
-  if (authState === "checking") {
+  if (session === "checking") {
     return (
       <main className="tickety-ambient grid min-h-screen place-items-center" aria-busy="true">
         <div className="flex flex-col items-center gap-4 text-sm text-ink-500">
           <TicketyLogo size="lg" />
-          <span>Checking your session…</span>
+          <span role="status">Checking your session…</span>
         </div>
       </main>
     );
   }
 
-  if (authState === "error") {
+  if (session === "error" || session === "retrying") {
+    const retrying = session === "retrying";
     return (
-      <main className="tickety-ambient grid min-h-screen place-items-center p-6">
-        <div role="alert" className="w-full max-w-md rounded-2xl border border-linen-400 bg-white p-7 text-center shadow-[var(--shadow-raised)]">
+      <main className="tickety-ambient grid min-h-dvh place-items-center p-4">
+        <div className="w-full max-w-md rounded-2xl border border-linen-400 bg-white p-5 text-center shadow-[var(--shadow-raised)] sm:p-7">
           <TicketyLogo size="lg" />
-          <h1 className="mt-5 text-lg font-semibold text-ink-700">Workspace connection unavailable</h1>
-          <p className="mt-2 text-sm leading-6 text-ink-500">
-            Tickety OPS Tower could not verify this session, so protected workspace data remains hidden. Check your connection and retry.
-          </p>
-          <button
-            type="button"
-            onClick={() => setAuthAttempt((attempt) => attempt + 1)}
-            className="relative mt-5 inline-flex min-h-10 items-center justify-center rounded-md border border-transparent bg-ink-700 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-ink-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2"
+          <div role={retrying ? "status" : "alert"} aria-atomic="true">
+            <h1 className="mt-4 text-lg font-semibold text-ink-700">
+              {retrying ? "Checking your session…" : "Session check failed"}
+            </h1>
+            <p id="session-message" className="mt-2 text-sm leading-6 text-ink-500">
+              {retrying ? "This may take a moment." : "Check your connection and try again."}
+            </p>
+          </div>
+          <p className="mt-1 text-sm leading-6 text-ink-500">Your workspace stays hidden until we verify your session.</p>
+          <Button
+            ref={retryButton}
+            size="lg"
+            className="mt-5 w-full max-w-60 aria-disabled:cursor-wait"
+            aria-describedby="session-message"
+            aria-busy={retrying}
+            aria-disabled={retrying}
+            onClick={retrying ? undefined : () => setSession("retrying")}
           >
-            Retry session check
-          </button>
+            {retrying ? "Please wait…" : "Retry session check"}
+          </Button>
         </div>
       </main>
     );
+  }
+
+  const authContext = session;
+  const currentNavigationItem = getCurrentNavigationItem(pathname);
+
+  function focusAfterRetry(content: HTMLElement | null) {
+    if (!content || !focusContent.current) return;
+    focusContent.current = false;
+    content.focus({ preventScroll: true });
   }
 
   return (
@@ -146,7 +162,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+          <main
+            id="main-content"
+            ref={focusAfterRetry}
+            aria-label={currentNavigationItem?.label || "Workspace"}
+            tabIndex={-1}
+            className="min-w-0 flex-1 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
+          >
             <div className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
               {children}
             </div>
