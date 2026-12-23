@@ -1,11 +1,41 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Ticket, TimeEntry } from "./types";
+import type { Ticket, TimeEntry, TimeSummary } from "./types";
 
 export function formatDuration(minutes: number) {
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
   if (!hours) return `${remainder}m`;
   return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
+}
+
+function summaryDuration(minutes: number | undefined, roundedHours: number) {
+  if (minutes == null) {
+    if (!roundedHours) return { text: "<0.1h", spoken: "Less than 0.1 hours" };
+    const value = roundedHours.toFixed(1);
+    return { text: `≈${value}h`, spoken: `About ${value} ${roundedHours === 1 ? "hour" : "hours"}` };
+  }
+  const rounded = Math.round(minutes);
+  const hours = Math.floor(rounded / 60);
+  const rest = rounded % 60;
+  const duration = [
+    hours && `${hours} ${hours === 1 ? "hour" : "hours"}`,
+    (rest || !hours) && `${rest} ${rest === 1 ? "minute" : "minutes"}`,
+  ].filter(Boolean).join(" ");
+  return {
+    text: `${rounded === minutes ? "" : "≈"}${formatDuration(rounded)}`,
+    spoken: `${rounded === minutes ? "" : "About "}${duration}`,
+  };
+}
+
+export function timeSummaryMetrics(summary: TimeSummary) {
+  const { ticket_count: count, total_minutes: total, today_minutes: today } = summary;
+  return {
+    total: summaryDuration(count ? total : 0, summary.total_hours),
+    today: summaryDuration(count ? today : 0, summary.today_hours),
+    average: count
+      ? summaryDuration(total == null ? undefined : total / count, summary.average_hours_per_ticket)
+      : { text: "—", spoken: "No average" },
+  };
 }
 
 export function timeReportKey(ticketId: string) {

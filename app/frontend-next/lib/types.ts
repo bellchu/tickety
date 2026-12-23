@@ -2037,6 +2037,15 @@ export interface TimeEntryPage {
   hasMore: boolean;
 }
 
+export interface TimeSummary {
+  total_minutes?: number;
+  today_minutes?: number;
+  total_hours: number;
+  today_hours: number;
+  ticket_count: number;
+  average_hours_per_ticket: number;
+}
+
 // ── Self-Service Portal ─────────────────────────────────────────
 
 export interface PortalTicket {

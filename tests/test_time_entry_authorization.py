@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -154,11 +154,64 @@ class TimeEntryAuthorizationTests(unittest.TestCase):
         self.assertEqual(ticket_entries.json(), [])
         self.assertEqual(summary.status_code, 200, summary.text)
         self.assertEqual(summary.json(), {
+            "total_minutes": 60,
+            "today_minutes": 60,
             "total_hours": 1.0,
             "today_hours": 1.0,
             "ticket_count": 1,
             "average_hours_per_ticket": 1.0,
         })
+
+    def test_summary_keeps_minute_precision_inside_the_selected_local_day(self):
+        start, end = main._utc_bounds_for_local_day(
+            "America/Toronto", datetime(2026, 3, 8, 16, tzinfo=timezone.utc)
+        )
+        self._as("admin", "admin")
+        with self.session_factory() as db:
+            for when in (start - timedelta(seconds=1), start, end - timedelta(seconds=1), end):
+                db.add(TimeEntryRecord(
+                    ticket_id="ticket-a",
+                    user_id="admin",
+                    description="Short task",
+                    minutes=1,
+                    entry_date=when,
+                ))
+            db.commit()
+
+        with patch.object(main, "_utc_bounds_for_local_day", return_value=(start, end)) as bounds:
+            response = self.client.get("/time-entries/summary", params={
+                "user_id": "admin", "ticket_id": "ticket-a", "time_zone": "America/Toronto",
+            })
+        bounds.assert_called_once_with("America/Toronto")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "total_minutes": 4,
+            "today_minutes": 2,
+            "total_hours": 0.1,
+            "today_hours": 0.0,
+            "ticket_count": 1,
+            "average_hours_per_ticket": 0.1,
+        })
+
+    def test_summary_distinguishes_a_one_minute_entry_from_an_empty_report(self):
+        self._as("admin", "admin")
+        params = {"user_id": "admin"}
+        for minutes in (0, 1):
+            if minutes:
+                saved = self.client.post("/time-entries", headers=self.headers, json={
+                    "ticket_id": "ticket-b", "description": "Quick check", "minutes": minutes,
+                })
+                self.assertEqual(saved.status_code, 201, saved.text)
+            summary = self.client.get("/time-entries/summary", params=params)
+            self.assertEqual(summary.status_code, 200, summary.text)
+            self.assertEqual(summary.json(), {
+                "total_minutes": minutes,
+                "today_minutes": minutes,
+                "total_hours": 0.0,
+                "today_hours": 0.0,
+                "ticket_count": int(minutes > 0),
+                "average_hours_per_ticket": 0.0,
+            })
 
     def test_agent_cannot_select_user_or_team_reporting_scope(self):
         for path, params in (
@@ -207,6 +260,8 @@ class TimeEntryAuthorizationTests(unittest.TestCase):
         )
         self.assertEqual(
             team_summary.json(), {
+                "total_minutes": 180,
+                "today_minutes": 180,
                 "total_hours": 3.0,
                 "today_hours": 3.0,
                 "ticket_count": 2,
@@ -215,6 +270,8 @@ class TimeEntryAuthorizationTests(unittest.TestCase):
         )
         self.assertEqual(
             ticket_summary.json(), {
+                "total_minutes": 120,
+                "today_minutes": 120,
                 "total_hours": 2.0,
                 "today_hours": 2.0,
                 "ticket_count": 1,

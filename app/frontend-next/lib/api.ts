@@ -1228,7 +1228,7 @@ export const api = {
     if (options.ticketId) params.set("ticket_id", options.ticketId);
     if (options.userId) params.set("user_id", options.userId);
     if (options.teamId) params.set("team_id", options.teamId);
-    return fetchAPI<{ total_hours: number; today_hours: number; ticket_count: number; average_hours_per_ticket: number }>(`/time-entries/summary?${params.toString()}`);
+    return fetchAPI<import("./types").TimeSummary>(`/time-entries/summary?${params.toString()}`);
   },
   // Self-Service Portal
   portalCreateTicket: (subject: string, description: string, reporter: string, priority = "P3") =>

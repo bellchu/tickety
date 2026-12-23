@@ -15198,9 +15198,10 @@ async def time_summary(
         TimeEntryRecord.entry_date >= today_start,
         TimeEntryRecord.entry_date < tomorrow_start,
     ).scalar() or 0
-    total_hours = round(total_minutes / 60, 1)
     return {
-        "total_hours": total_hours,
+        "total_minutes": total_minutes,
+        "today_minutes": today_minutes,
+        "total_hours": round(total_minutes / 60, 1),
         "today_hours": round(today_minutes / 60, 1),
         "ticket_count": ticket_count,
         "average_hours_per_ticket": round(total_minutes / 60 / ticket_count, 1)

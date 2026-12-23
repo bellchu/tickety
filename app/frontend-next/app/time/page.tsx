@@ -11,7 +11,7 @@ import { TimeReportFilter } from "@/components/time/TimeReportFilter";
 import { SearchField } from "@/components/ui/SearchField";
 import { api, APIError } from "@/lib/api";
 import { ticketSearchState } from "@/lib/ticket-search";
-import { formatDuration, matchesTimeEntry, refreshTimeReports, timeEntryDraft, timeEntryPageKey, timeEntryPagination, timeReportKey, type TimeEntryInput } from "@/lib/time-entry";
+import { formatDuration, matchesTimeEntry, refreshTimeReports, timeEntryDraft, timeEntryPageKey, timeEntryPagination, timeReportKey, timeSummaryMetrics, type TimeEntryInput } from "@/lib/time-entry";
 import { resolvedLocalTimeZone } from "@/lib/date-time";
 import { PageFrame, PageHeader } from "@/components/layout/PageLayout";
 
@@ -108,7 +108,7 @@ export default function TimePage() {
     paused: entriesQuery.isPaused,
     failed: entriesQuery.isError,
   });
-  const average = summaryQuery.data?.average_hours_per_ticket;
+  const metrics = summaryQuery.data && timeSummaryMetrics(summaryQuery.data);
   const summaryTicketCount = summaryQuery.data?.ticket_count ?? 0;
 
   return (
@@ -140,9 +140,27 @@ export default function TimePage() {
           </Alert>
         ) : (
           <div className="grid gap-3 sm:grid-cols-3">
-            <Metric label="Total recorded" value={summaryQuery.data ? `${summaryQuery.data.total_hours.toFixed(1)}h` : "—"} detail={ticketFilter ? "Time on the selected ticket" : "Time across all tickets"} loading={summaryQuery.isLoading} icon={<Timer className="h-4 w-4" />} />
-            <Metric label="Today" value={summaryQuery.data ? `${summaryQuery.data.today_hours.toFixed(1)}h` : "—"} detail="Recorded during your local day" loading={summaryQuery.isLoading} icon={<Clock3 className="h-4 w-4" />} />
-            <Metric label="Average per ticket" value={average == null ? "—" : `${average.toFixed(1)}h`} detail={summaryTicketCount ? `Based on ${summaryTicketCount} ticket${summaryTicketCount === 1 ? "" : "s"} in this scope` : "No ticket activity in this view"} loading={summaryQuery.isLoading} icon={<TicketIcon className="h-4 w-4" />} />
+            <Metric
+              label="Total recorded"
+              value={metrics?.total}
+              detail={ticketFilter ? "Time on the selected ticket" : "Time across all tickets"}
+              loading={summaryQuery.isLoading}
+              icon={<Timer className="h-4 w-4" />}
+            />
+            <Metric
+              label="Today"
+              value={metrics?.today}
+              detail="Recorded during your local day"
+              loading={summaryQuery.isLoading}
+              icon={<Clock3 className="h-4 w-4" />}
+            />
+            <Metric
+              label="Average per ticket"
+              value={metrics?.average}
+              detail={summaryTicketCount ? `Based on ${summaryTicketCount} ticket${summaryTicketCount === 1 ? "" : "s"}` : "No ticket activity in this view"}
+              loading={summaryQuery.isLoading}
+              icon={<TicketIcon className="h-4 w-4" />}
+            />
           </div>
         )}
       </section>
@@ -225,9 +243,17 @@ export default function TimePage() {
   );
 }
 
-function Metric({ label, value, detail, icon, loading }: { label: string; value: string; detail: string; icon: React.ReactNode; loading: boolean }) {
+interface MetricProps {
+  label: string;
+  value?: { text: string; spoken: string };
+  detail: string;
+  icon: React.ReactNode;
+  loading: boolean;
+}
+
+function Metric({ label, value, detail, icon, loading }: MetricProps) {
   return (
-    <div className="grid min-w-0 grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 rounded-xl border border-linen-400 bg-linen-50 p-3 shadow-sm sm:block sm:rounded-2xl sm:p-5">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_fit-content(55%)] items-center gap-x-2 gap-y-1 rounded-xl border border-linen-400 bg-linen-50 p-3 shadow-sm sm:block sm:rounded-2xl sm:p-5">
       <div className="flex min-w-0 items-center gap-2 sm:justify-between">
         <p className="text-xs font-semibold uppercase tracking-[0.1em] text-ink-500">{label}</p>
         <span className="hidden h-8 w-8 shrink-0 place-items-center rounded-lg bg-linen-200 text-ink-500 sm:grid">{icon}</span>
@@ -236,7 +262,10 @@ function Metric({ label, value, detail, icon, loading }: { label: string; value:
         <Skeleton className="row-span-2 h-7 w-16 sm:mt-4 sm:h-8 sm:w-20" />
         <Skeleton className="h-3 w-full max-w-40 sm:mt-3" />
       </> : <>
-        <p className="row-span-2 min-w-0 text-2xl font-semibold tracking-[-0.04em] tabular-nums text-ink-700 [overflow-wrap:anywhere] sm:mt-4 sm:text-3xl">{value}</p>
+        <p className="row-span-2 min-w-0 text-right text-2xl font-semibold tracking-[-0.04em] tabular-nums text-ink-700 [overflow-wrap:anywhere] sm:mt-4 sm:text-left sm:text-3xl">
+          <span aria-hidden="true">{value?.text ?? "—"}</span>
+          <span className="sr-only">{value?.spoken ?? "Unavailable"}</span>
+        </p>
         <p className="min-w-0 text-xs text-ink-500 sm:mt-3 sm:leading-5">{detail}</p>
       </>}
     </div>
