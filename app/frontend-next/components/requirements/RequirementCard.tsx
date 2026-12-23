@@ -1,6 +1,7 @@
 "use client";
 
 import type { RefCallback } from "react";
+import { StoryCopy } from "./StoryCopy";
 import { priorities } from "./fields";
 import { CheckCircle2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui";
@@ -9,7 +10,7 @@ import type { BusinessRequirement } from "@/lib/requirements-types";
 
 export function RequirementCard({
   item, titleRef, sourceTitle, canAI, canCopyStory, busy, pending, blocked,
-  onDecisions, onEvidence, onEdit, onReview, onHistory, onSignOff, onCreateStory, onCopyStory, onRefine,
+  onDecisions, onEvidence, onEdit, onReview, onHistory, onSignOff, onCreateStory, storyText, snapshot, onCopyPending, onRefine,
 }: {
   item: BusinessRequirement;
   titleRef?: RefCallback<HTMLHeadingElement>;
@@ -26,7 +27,9 @@ export function RequirementCard({
   onReview: (trigger: HTMLButtonElement) => void;
   onSignOff: () => void;
   onCreateStory: () => void;
-  onCopyStory: () => void;
+  storyText: () => string;
+  snapshot: number;
+  onCopyPending: (pending: boolean) => void;
   onRefine: (trigger: HTMLButtonElement) => void;
 }) {
   const deferred = item.priority === "wont";
@@ -81,10 +84,15 @@ export function RequirementCard({
           <summary className="cursor-pointer font-medium text-ink-700">Acceptance criteria for delivery ({item.story.acceptance_criteria.length})</summary>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-ink-600">{item.story.acceptance_criteria.map((criterion, index) => <li key={index} className="whitespace-pre-wrap break-words">{criterion}</li>)}</ul>
         </details>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" disabled={busy || !canCopyStory} onClick={onCopyStory}>Copy story</Button>
+        <StoryCopy
+          reference={item.story.reference}
+          snapshot={snapshot}
+          enabled={!busy && canCopyStory}
+          getText={storyText}
+          onPendingChange={onCopyPending}
+        >
           {canAI && <Button size="sm" variant="ghost" leadingIcon={<Sparkles size={14} />} pending={pending === `refine-${item.id}`} disabled={busy} aria-label={`Explore another wording · ${item.reference}`} onClick={event => onRefine(event.currentTarget)}>Explore another wording</Button>}
-        </div>
+        </StoryCopy>
       </details>}
     </article>
   );

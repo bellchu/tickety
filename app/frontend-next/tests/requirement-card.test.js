@@ -3,8 +3,15 @@ const test = require('node:test');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const { loadPureTs, loadComponentTs } = require('./helpers/load-pure-ts');
+const { StoryCopy } = loadComponentTs('requirements/StoryCopy.tsx', {
+  react: React,
+  'react/jsx-runtime': require('react/jsx-runtime'),
+  './fields': { controlScrollMargins: '', inputStyle: '' },
+  '@/components/ui': { Button: ({ children, disabled }) => React.createElement('button', { disabled }, children) },
+});
 const { RequirementCard } = loadComponentTs('requirements/RequirementCard.tsx', {
   'react/jsx-runtime': require('react/jsx-runtime'),
+  './StoryCopy': { StoryCopy },
   './fields': { priorities: loadPureTs('requirement-workspace.ts').requirementPriorityLabels },
   'lucide-react': { CheckCircle2: () => null, Sparkles: () => null },
   '@/components/ui': { Button: ({ children, disabled }) => React.createElement('button', { disabled }, children) },
@@ -39,7 +46,7 @@ test('AI actions identify their requirement and pass the exact opener to review 
   const card = RequirementCard({
     item, canAI: true, busy: false, onReview: button => triggers.push(button), onRefine: button => triggers.push(button),
   });
-  const actions = descendants(card, 'div').flatMap(node => React.Children.toArray(node.props.children))
+  const actions = [...descendants(card, 'div'), ...descendants(card, StoryCopy)].flatMap(node => React.Children.toArray(node.props.children))
     .filter(child => child.props?.['aria-label']?.endsWith(' · REQ-001'));
   assert.deepEqual(actions.map(action => action.props['aria-label']), ['Get AI perspective · REQ-001', 'Explore another wording · REQ-001']);
   actions.forEach(action => action.props.onClick({ currentTarget: action }));

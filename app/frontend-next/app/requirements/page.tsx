@@ -235,12 +235,16 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     return query.refetch();
   }
 
-  async function run(label: string, operation: () => Promise<unknown>, success?: () => void, refresh = true) {
+  async function save(label: string, operation: () => Promise<unknown>, success?: () => void) {
     if (pending) return;
     const isCurrent = captureRequirementDraftSave(editorClient, userId, id);
     setPending(label); setError(null); setNotice("");
-    try { await operation(); setNotice(refresh ? "Saved." : "Ready for review."); if (isCurrent()) success?.(); if (refresh) await refreshSavedWorkspace(); }
-    catch (caught) {
+    try {
+      await operation();
+      setNotice("Saved.");
+      if (isCurrent()) success?.();
+      await refreshSavedWorkspace();
+    } catch (caught) {
       setError(caught);
       if (caught instanceof APIError && caught.status === 409) await query.refetch({ throwOnError: false });
     }
@@ -256,7 +260,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     setShowForm(true); setReviewing(null); setDraftAssumptions([]); setError(null);
   }
 
-  function setEvidencePending(action: "source" | "context", saving: boolean) {
+  function setActionPending(action: "source" | "context" | "copy", saving: boolean) {
     setPending(saving ? action : "");
     if (saving) {
       setError(null);
@@ -308,7 +312,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     if (!evidenceBounds.valid) { setError(new Error("Use 10–4,000 evidence characters after trimming spaces, without NUL characters.")); return; }
     if (parsedCriteria.issue) { setError(new Error(parsedCriteria.issue)); return; }
     let saved: Awaited<ReturnType<typeof api.saveBusinessRequirement>> | undefined;
-    await run("requirement", async () => {
+    await save("requirement", async () => {
       saved = await api.saveBusinessRequirement(id, { ...draft, acceptance_criteria: parsedCriteria.criteria }, editing);
     }, () => {
       rememberRequirementEditor(editorClient, userId, id, null);
@@ -378,7 +382,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     else if (focus.action === "review") signOff(focus.item);
     else if (focus.action === "capture") switchEditor(() => edit());
     else if (focus.action === "gather") jumpToSource(focus.sourceId);
-    else if (focus.action === "story") void run(focus.item.id, () => api.createRequirementStory(id, focus.item));
+    else if (focus.action === "story") void save(focus.item.id, () => api.createRequirementStory(id, focus.item));
     else exportCurrentBrief();
   }
 
@@ -431,7 +435,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           open={sourceFormOpen}
           onOpenChange={setSourceFormOpen}
           pending={pending}
-          onPendingChange={saving => setEvidencePending("source", saving)}
+          onPendingChange={saving => setActionPending("source", saving)}
           onSaved={revealSource}
           onRead={jumpToSource}
           onRefresh={refreshSavedWorkspace}
@@ -452,7 +456,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           counts={sourceCounts}
           openId={sourceViewing}
           pending={pending}
-          onPendingChange={saving => setEvidencePending("context", saving)}
+          onPendingChange={saving => setActionPending("context", saving)}
           refreshing={query.isFetching}
           refreshFailed={query.isError}
           onRefresh={refreshSavedWorkspace}
@@ -544,7 +548,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
         saving={pending === reviewing.id}
         onSubmit={() => {
           if (reviewIssue) return;
-          void run(reviewing.id, () => api.validateBusinessRequirement(id, reviewing, {
+          void save(reviewing.id, () => api.validateBusinessRequirement(id, reviewing, {
             reviewer_role: reviewerRole,
             validation_note: reviewNote,
           }), () => {
@@ -634,8 +638,10 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           onHistory={trigger => openHistory(row.id, trigger)}
           onReview={trigger => analyze(row, "review", trigger)}
           onSignOff={() => signOff(row)}
-          onCreateStory={() => run(row.id, () => api.createRequirementStory(id, row))}
-          onCopyStory={() => canDeliverSnapshot && run(`copy-${row.id}`, () => navigator.clipboard.writeText(requirementStoryText(detail, row)), () => setNotice("Copied user story."), false)}
+          onCreateStory={() => save(row.id, () => api.createRequirementStory(id, row))}
+          snapshot={query.dataUpdatedAt}
+          storyText={() => requirementStoryText(detail, row)}
+          onCopyPending={copying => setActionPending("copy", copying)}
           onRefine={trigger => analyze(row, "story", trigger)}
         />)}
         {visibleItems.length > 20 && <div className="flex flex-wrap items-center justify-between gap-3">
