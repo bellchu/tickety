@@ -14,6 +14,11 @@ const workspaceBenefits = [
   "Turn operational signals into clear next actions",
 ];
 
+function revealSignInFailure(alert: HTMLDivElement | null) {
+  const form = alert?.closest("form");
+  if (form?.matches(":focus")) form.scrollIntoView({ block: "start" });
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [nextPath, setNextPath] = useState("/");
@@ -36,17 +41,13 @@ export default function LoginPage() {
     setNextPath(destination);
 
     const initializeLogin = async () => {
-      try {
-        const context = await api.getAuthMe();
-        if (hasActiveSession(context)) {
-          router.replace(destination);
-          router.refresh();
-          return;
-        }
-      } catch {
-        // An unauthenticated response is expected for visitors who need this page.
-      }
+      const context = await api.getAuthMe().catch(() => null);
       if (cancelled) return;
+      if (hasActiveSession(context)) {
+        router.replace(destination);
+        router.refresh();
+        return;
+      }
 
       setError(ssoErrorMessage(search));
       try {
@@ -71,6 +72,9 @@ export default function LoginPage() {
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (loading || ssoLoading) return;
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.scrollIntoView({ block: "start" });
     setPasswordVisible(false);
     setLoading(true);
     setError("");
@@ -99,6 +103,20 @@ export default function LoginPage() {
     queryClient.clear();
     window.location.assign(ssoLoginUrl(nextPath));
   };
+
+  const passwordFormVisible = ssoConfigLoaded && showPasswordLogin;
+  const failure = error && (
+    <Alert
+      ref={revealSignInFailure}
+      id="sign-in-error"
+      variant="danger"
+      title="Sign-in failed"
+      density="compact"
+      className={passwordFormVisible ? undefined : "mb-5"}
+    >
+      {error}
+    </Alert>
+  );
 
   return (
     <main className="tickety-ambient min-h-svh p-3 sm:p-5 lg:p-6">
@@ -166,6 +184,7 @@ export default function LoginPage() {
                   size="lg"
                   variant="secondary"
                   onClick={handleSsoLogin}
+                  disabled={loading}
                   pending={ssoLoading}
                   pendingLabel="Connecting…"
                   leadingIcon={<ShieldCheck className="h-4 w-4" />}
@@ -191,11 +210,7 @@ export default function LoginPage() {
               </Alert>
             )}
 
-            {error && (
-              <Alert variant="danger" title="Sign-in failed" className="mb-5">
-                {error}
-              </Alert>
-            )}
+            {!passwordFormVisible && failure}
 
             {showPasswordLogin && ssoReady && (
               <div className="my-6 flex items-center gap-4" aria-hidden="true">
@@ -205,7 +220,15 @@ export default function LoginPage() {
               </div>
             )}
 
-            {ssoConfigLoaded && showPasswordLogin && <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5" aria-busy={loading}>
+            {passwordFormVisible && <form
+              onSubmit={handleSubmit}
+              tabIndex={-1}
+              aria-label="Email and password sign-in"
+              aria-describedby={error ? "sign-in-error" : undefined}
+              aria-busy={loading}
+              className="scroll-mt-3 space-y-4 rounded-lg [overflow-anchor:none] sm:space-y-5 [@media(max-height:360px)]:space-y-2"
+            >
+              {failure}
               <div>
                 <label htmlFor="email" className="mb-2 block text-sm font-semibold text-ink-600">Work email</label>
                 <input

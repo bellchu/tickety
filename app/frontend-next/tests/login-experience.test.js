@@ -20,7 +20,7 @@ test("login distinguishes credential, rate-limit, and availability failures", ()
   assert.match(source, /sign-in service is temporarily unavailable/);
 });
 
-test("showing a password preserves its value and submitting masks it even after failure", async () => {
+test("submitting masks the password and keeps failure feedback in the focused form", async () => {
   const { loadComponentTs, loadPureTs } = require("./helpers/load-pure-ts");
   const { descendants } = require("./helpers/react-tree");
   const state = [];
@@ -64,7 +64,8 @@ test("showing a password preserves its value and submitting masks it even after 
     const [form] = descendants(page, "form");
     const password = descendants(form, "input").find(input => input.props.name === "password");
     const toggle = descendants(form, "button").find(button => button.props["aria-controls"] === "password");
-    return { form: form?.props, password: password?.props, toggle: toggle?.props };
+    const [alert] = descendants(form, "aside");
+    return { form: form?.props, password: password?.props, toggle: toggle?.props, alert: alert?.props };
   }
 
   render();
@@ -91,12 +92,37 @@ test("showing a password preserves its value and submitting masks it even after 
   assert.equal(visible.password.autoComplete, "current-password");
   assert.equal(visible.password.value, "synthetic input");
 
-  const pending = visible.form.onSubmit({ preventDefault() {} });
+  const events = [];
+  const submission = {
+    preventDefault() {},
+    currentTarget: {
+      focus: () => events.push("focus"),
+      scrollIntoView: options => events.push(options.block),
+    },
+  };
+  const pending = visible.form.onSubmit(submission);
+  assert.equal(render().form.tabIndex, -1);
+  assert.equal(render().form["aria-busy"], true);
+  await render().form.onSubmit(submission);
+  assert.deepEqual(events, ["focus", "start"]);
   assert.equal(render().password.type, "password");
   assert.equal(render().toggle.disabled, true);
   request.reject(Object.assign(new Error(), { status: 401 }));
   await pending;
   const retry = render();
+  assert.equal(retry.form["aria-busy"], false);
+  assert.equal(retry.form["aria-describedby"], retry.alert.id);
+  assert.equal(retry.alert.title, "Sign-in failed");
+  assert.match(retry.alert.children, /Check your email and password/);
+  let focused = false;
+  const form = { ...submission.currentTarget, matches: selector => selector === ":focus" && focused };
+  const alert = { closest: selector => selector === "form" ? form : null };
+  retry.alert.ref(alert);
+  retry.alert.ref(null);
+  assert.deepEqual(events, ["focus", "start"]);
+  focused = true;
+  retry.alert.ref(alert);
+  assert.deepEqual(events, ["focus", "start", "start"]);
   assert.equal(retry.password.type, "password");
   assert.equal(retry.password.value, "synthetic input");
   assert.equal(retry.toggle.disabled, false);
