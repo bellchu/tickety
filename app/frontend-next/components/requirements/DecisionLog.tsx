@@ -3,7 +3,7 @@
 import { RequirementTextarea, RequirementInput } from "./BoundedText";
 
 import { controlScrollMargins, inputStyle, keepControlInView } from "./fields";
-import { currentScopeBlockers, decisionWindow, filterDecisions, type DecisionFilter } from "@/lib/requirement-workspace";
+import { currentScopeBlockers, decisionRegisterPage, filterDecisions, type DecisionFilter } from "@/lib/requirement-workspace";
 import { requirementErrorMessage } from "@/lib/requirement-errors";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,6 +13,8 @@ import { Button, ConfirmDialog } from "@/components/ui";
 import { api, APIError } from "@/lib/api";
 import { formatLocalDateTime } from "@/lib/date-time";
 import type { BusinessRequirement, RequirementDecision } from "@/lib/requirements-types";
+
+const batchSize = 20;
 
 type DecisionRequest = { id: string; includeRecorded?: boolean };
 type Editor = "question" | "answer";
@@ -54,7 +56,10 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
   const { view, search }: { view: DecisionFilter; search: string } = filters.request === decisionRequest
     ? filters
     : { view: decisionRequest?.includeRecorded ? "all" : "open", search: "" };
-  const [registerWindow, setRegisterWindow] = useState({ key: "", limit: 20 });
+  const [registerWindow, setRegisterWindow] = useState({ key: "", limit: batchSize, request: decisionRequest });
+  const searchInput = useRef<HTMLInputElement>(null);
+  const nextQuestion = useRef<string | null>(null);
+  const filtered = Boolean(search || scope || view !== "open");
   const hasQuestion = Boolean(question || owner || requirementId || !blocking);
   const hasAnswer = Boolean(resolving && resolution);
   useEffect(() => {
@@ -133,18 +138,37 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
   }
 
   const outstanding = useMemo(() => decisions.filter(item => item.status === "open"), [decisions]);
-  const closedAnswer = hasAnswer && !outstanding.some(item => item.id === resolving);
+  const editing = useMemo(() => resolving ? outstanding.find(item => item.id === resolving) : undefined, [resolving, outstanding]);
+  const closedAnswer = hasAnswer && !editing;
+  const suggested = decisionRequest?.id && outstanding.some(item => item.id === decisionRequest.id) ? decisionRequest.id : "";
   const visibleDecisions = useMemo(() => {
     if (!open) return [];
-    const matching = filterDecisions(decisions, view, search, resolving, scope, requirements);
-    return decisionRequest?.id ? matching.sort((left, right) => Number(right.id === decisionRequest.id) - Number(left.id === decisionRequest.id)) : matching;
-  }, [open, decisions, view, search, resolving, scope, decisionRequest, requirements]);
+    const matching = filterDecisions(decisions, view, search, "", scope, requirements);
+    return suggested ? matching.sort((left, right) => Number(right.id === suggested) - Number(left.id === suggested)) : matching;
+  }, [open, decisions, view, search, scope, suggested, requirements]);
   const requirementNames = useMemo(() => new Map(requirements.map(item => [item.id, `${item.reference}${item.priority === "wont" ? " · Not this time" : ""}`])), [requirements]);
   const blockers = useMemo(() => outstanding.filter(item => item.blocking).length, [outstanding]);
   const currentBlockers = useMemo(() => currentScopeBlockers(requirements, decisions).length, [requirements, decisions]);
   const windowKey = JSON.stringify([view, search, scope]);
-  const limit = registerWindow.key === windowKey ? registerWindow.limit : 20;
-  const displayedDecisions = useMemo(() => decisionWindow(visibleDecisions, limit, resolving), [visibleDecisions, limit, resolving]);
+  const limit = registerWindow.key === windowKey && registerWindow.request === decisionRequest ? registerWindow.limit : batchSize;
+  const { records: displayedDecisions, shown, outside, nextId } = useMemo(
+    () => decisionRegisterPage(visibleDecisions, limit, open ? editing : undefined),
+    [visibleDecisions, limit, open, editing],
+  );
+
+  function showMore() {
+    if (!nextId) return;
+    nextQuestion.current = nextId;
+    setRegisterWindow({ key: windowKey, limit: limit + batchSize, request: decisionRequest });
+  }
+
+  function resetFilters() {
+    setFilters({ request: decisionRequest, view: "open", search: "" });
+    onScopeChange("");
+    setRegisterWindow({ key: "", limit: batchSize, request: decisionRequest });
+    if (searchInput.current) focusTarget(searchInput.current, "center");
+  }
+
   function editorRef(editor: Editor) {
     return (label: HTMLLabelElement | null) => {
       if (!label?.control || destination.current !== editor) return;
@@ -153,10 +177,14 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
     };
   }
 
-  function questionRef(node: HTMLHeadingElement | null) {
-    if (!node || !decisionRequest || lastRequest.current === decisionRequest) return;
-    lastRequest.current = decisionRequest;
-    focusTarget(node, "start");
+  function questionRef(id: string) {
+    return (node: HTMLHeadingElement | null) => {
+      if (!node) return;
+      if (nextQuestion.current === id) nextQuestion.current = null;
+      else if (id === suggested && decisionRequest && lastRequest.current !== decisionRequest) lastRequest.current = decisionRequest;
+      else return;
+      focusTarget(node, "start");
+    };
   }
 
   function registerRef(node: HTMLHeadingElement | null) {
@@ -268,28 +296,74 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
         <Button variant="ghost" disabled={pending} onClick={() => setTransition({ editor: "answer", apply: () => { destination.current = { returnTo: resolving }; clearAnswer(); } })}>Discard answer draft</Button>
       </div>}
       <h3 id="business-decisions" ref={registerRef} tabIndex={-1} className="scroll-mt-20 rounded-md font-semibold text-ink-700 lg:scroll-mt-5">Decision register</h3>
-      <div className="grid gap-3 md:grid-cols-2">
-        <label className="space-y-1 text-sm">Find questions, owners, decisions or requirements<input type="search" className={inputStyle} value={search} onChange={event => setFilters({ request: decisionRequest, view, search: event.target.value })} /></label>
-        <label className="space-y-1 text-sm">Show decisions<select className={inputStyle} value={view} onChange={event => setFilters({ request: decisionRequest, view: event.target.value as DecisionFilter, search })}>
-          <option value="open">Open questions</option><option value="current">Current delivery blockers</option><option value="blocking">All sign-off blockers</option><option value="exploratory">Exploratory questions</option><option value="recorded">Recorded decisions</option><option value="all">All questions & decisions</option>
-        </select></label>
+      <div className="space-y-3 rounded-lg border border-linen-400 bg-linen-100 p-4">
+        <div>
+          <label className="block text-xs font-medium text-ink-600">
+            Search decisions
+            <input
+              ref={searchInput}
+              type="search"
+              aria-describedby="decision-search-help"
+              className={`${inputStyle} min-h-11 font-normal`}
+              placeholder="Search the full register"
+              value={search}
+              onChange={event => setFilters({ request: decisionRequest, view, search: event.target.value })}
+            />
+          </label>
+          <p id="decision-search-help" className="mt-1 text-xs text-ink-500">Search questions, owners, answers and linked requirements.</p>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="min-w-0 text-xs font-medium text-ink-600">
+            Show decisions
+            <select
+              className={`${inputStyle} min-h-11 font-normal`}
+              value={view}
+              onChange={event => setFilters({ request: decisionRequest, view: event.target.value as DecisionFilter, search })}
+            >
+              <option value="open">Open questions</option>
+              <option value="current">Current delivery blockers</option>
+              <option value="blocking">All sign-off blockers</option>
+              <option value="exploratory">Exploratory questions</option>
+              <option value="recorded">Recorded decisions</option>
+              <option value="all">All questions & decisions</option>
+            </select>
+          </label>
+          <label className="min-w-0 text-xs font-medium text-ink-600">
+            Decisions affecting
+            <select className={`${inputStyle} min-h-11 font-normal`} value={scope} onChange={event => onScopeChange(event.target.value)}>
+              <option value="">All requirements</option>
+              {requirements.map(item => <option key={item.id} value={item.id}>{item.reference} · {item.title}</option>)}
+            </select>
+          </label>
+        </div>
+        {view === "open" && <p className="text-xs text-ink-500">{suggested ? "The suggested question appears first when it matches this view. Other blocking questions follow in recorded order." : "Questions blocking sign-off appear first. Each group keeps its recorded order."}</p>}
+        {scope && <p className="text-xs text-ink-500">Includes whole-initiative questions and decisions, which also affect this requirement.</p>}
+        {view === "current" && <p className="text-xs text-ink-500">Includes current delivery and scope needing confirmation. Questions linked only to deferred requirements are excluded.</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-linen-400 pt-3">
+          <p role="status" className="text-sm font-medium text-ink-600">
+            {!decisions.length ? "No business questions are tracked yet."
+              : !visibleDecisions.length ? "No questions or decisions match this view."
+              : `Showing ${shown} of ${visibleDecisions.length} matching ${visibleDecisions.length === 1 ? "record" : "records"}.`}
+          </p>
+          {filtered && <Button size="sm" variant="secondary" onClick={resetFilters}>Reset decision filters</Button>}
+        </div>
+        {editing && <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-ink-600">
+          <span>{outside ? "Your answer is outside these filters." : "Your answer stays visible while you filter."}</span>
+          {!pending && <a href="#decision-answer" className="inline-flex min-h-11 items-center rounded-sm font-medium text-clay-700 underline underline-offset-2 sm:min-h-8">Resume answer</a>}
+        </div>}
       </div>
-      <label className="block space-y-1 text-sm">Decisions affecting<select className={inputStyle} value={scope} onChange={event => onScopeChange(event.target.value)}><option value="">All requirements</option>{requirements.map(item => <option key={item.id} value={item.id}>{item.reference} · {item.title}</option>)}</select></label>
-      {view === "open" && <p className="text-xs text-ink-500">{decisionRequest?.id ? "The suggested question appears first when it matches this view. Other blocking questions follow in recorded order." : "Questions blocking sign-off appear first; each group keeps its recorded order."}</p>}
-      {scope && <p className="text-xs text-ink-500">Includes whole-initiative questions and decisions, which also affect this requirement.</p>}
-      {view === "current" && <p className="text-xs text-ink-500">Includes current delivery and scope needing confirmation. Questions linked only to deferred requirements are excluded.</p>}
-      {resolving && <p className="text-xs text-ink-500">The question you are answering stays visible while you filter.</p>}
       {displayedDecisions.map(item => <article
         key={item.id}
         aria-labelledby={`decision-${item.id}-question`}
-        className={`space-y-3 rounded-lg border p-4 ${item.id === decisionRequest?.id ? "border-clay-400 bg-linen-50" : "border-linen-400"}`}
+        className={`space-y-3 rounded-lg border p-4 ${item.id === suggested ? "border-clay-400 bg-linen-50" : "border-linen-400"}`}
       >
-        {item.id === decisionRequest?.id && <p className="text-xs font-semibold text-clay-700">Suggested business question</p>}
+        {outside && item.id === resolving && <p className="text-xs font-semibold text-amber-800">Outside these filters</p>}
+        {item.id === suggested && <p className="text-xs font-semibold text-clay-700">Suggested business question</p>}
         <div className="flex flex-wrap justify-between gap-2 text-xs text-ink-500"><span>{item.requirement_id ? requirementNames.get(item.requirement_id) || "Requirement unavailable" : "Whole initiative"} · {item.owner_role}</span><span>{item.status === "resolved" ? "Decision recorded" : item.blocking ? "Blocks sign-off" : "Exploratory"}</span></div>
         <h4
           id={`decision-${item.id}-question`}
           tabIndex={-1}
-          ref={item.id === decisionRequest?.id ? questionRef : undefined}
+          ref={questionRef(item.id)}
           className="scroll-mt-40 whitespace-pre-wrap rounded-sm text-sm font-semibold leading-6 text-ink-700 lg:scroll-mt-24"
         >{item.question}</h4>
         <div>{affectedRequirementsLink(item.requirement_id)}</div>
@@ -331,8 +405,7 @@ export function DecisionLog({ workspaceId, userId, requirements, decisions, open
           onClick={() => changeAnswer(item.id)}
         >Record an answer</Button>}
       </article>)}
-      {visibleDecisions.length > 20 && <div className="flex flex-wrap items-center justify-between gap-3"><p role="status" className="text-xs text-ink-500">Showing {displayedDecisions.length} of {visibleDecisions.length} matching records. Search covers the complete decision register.</p>{displayedDecisions.length < visibleDecisions.length && <Button variant="secondary" onClick={() => setRegisterWindow({ key: windowKey, limit: limit + 20 })}>Show more records</Button>}</div>}
-      {!visibleDecisions.length && <p role="status" className="text-sm text-ink-500">{decisions.length ? "No questions or decisions match this view. Change the filter or search to see more." : "No business questions are tracked yet."}</p>}
+      {nextId && <Button className="w-full sm:w-auto" variant="secondary" onClick={showMore}>Show more records</Button>}
     </div>}
   </section>;
 }

@@ -360,3 +360,21 @@ test('focus advances the highest-priority unfinished need across workflow stages
   const blocked = { ...detail([agreed, optional]), decisions: [{ id: 'd1', requirement_id: 'optional', status: 'open', blocking: true, question: 'Confirm ownership', owner_role: 'Sponsor' }] };
   assert.equal(workspaceFocus(blocked).action, 'decisions', 'priority does not bypass a recorded business gate');
 });
+
+test('each register expansion starts on the first unseen match and never counts unrelated answers', () => {
+  for (const total of [0, 1, 19, 20, 21, 22, 39, 40, 41, 60, 101]) {
+    const rows = Array.from({ length: total }, (_, id) => ({ id: String(id), status: 'open' }));
+    for (const editor of [undefined, ...rows, { id: 'other', status: 'open' }]) {
+      for (let limit = 20; limit <= total + 20; limit += 20) {
+        const { records, shown, outside, nextId } = library.decisionRegisterPage(rows, limit, editor);
+        const expected = rows.filter((row, index) => index < limit || row === editor);
+        assert.equal(shown, expected.length);
+        assert.equal(outside, editor?.id === 'other');
+        assert.deepEqual(records, outside ? [...expected, editor] : expected);
+        assert.equal(nextId, rows.find(row => !expected.includes(row))?.id);
+        assert.equal(new Set(records.map(row => row.id)).size, records.length);
+        assert.equal(rows.length, total);
+      }
+    }
+  }
+});

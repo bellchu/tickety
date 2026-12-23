@@ -191,3 +191,12 @@ export function requirementSnapshotsCurrent(
 export function decisionWindow(items: RequirementDecision[], limit: number, editingId = "") {
   return items.filter((item, index) => index < limit || item.id === editingId);
 }
+
+export function decisionRegisterPage(matches: RequirementDecision[], limit: number, editing?: RequirementDecision) {
+  const records = decisionWindow(matches, limit, editing?.id);
+  const shown = records.length;
+  const outside = Boolean(editing && !records.some(item => item.id === editing.id));
+  if (outside && editing) records.push(editing);
+  const next = matches[limit]?.id === editing?.id ? limit + 1 : limit;
+  return { records, shown, outside, nextId: matches[next]?.id };
+}

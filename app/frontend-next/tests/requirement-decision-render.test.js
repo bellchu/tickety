@@ -427,3 +427,30 @@ test('a rejected question points back to the editable draft and never claims it 
   assert.match(html, /id="decision-question"/);
   assert.ok(!html.includes('Question tracked'));
 });
+
+test('the register distinguishes an unrelated draft from results and offers a direct way back', () => {
+  const draft = { question: '', owner: '', requirementId: '', blocking: true, resolving: 'd55', resolution: 'Follow up with the sponsor' };
+  const html = render({ scope: 'r2', draft });
+  assert.ok(html.includes('No questions or decisions match this view.'));
+  assert.ok(html.includes('Outside these filters'));
+  assert.ok(html.includes('Reset decision filters'));
+  assert.ok(html.includes('href="#decision-answer"'));
+  assert.ok(html.includes('Follow up with the sponsor'));
+  assert.equal((html.match(/<article/g) || []).length, 1);
+  const normal = render({ draft });
+  assert.ok(!normal.includes('Outside these filters'));
+  assert.ok(normal.includes('Showing 21 of 200 matching records'));
+  assert.ok(!render().includes('Reset decision filters'));
+});
+
+test('showing more records focuses the next heading once per batch through the last page', () => {
+  const { draw, events } = decisionNavigation();
+  const expected = [];
+  for (let offset = 20; offset < 200; offset += 20) {
+    draw().click('Show more records');
+    draw();
+    draw();
+    expected.push('Business question ' + offset, 'start');
+    assert.deepEqual(events, expected);
+  }
+});
