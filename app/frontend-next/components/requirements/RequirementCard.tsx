@@ -1,5 +1,6 @@
 "use client";
 
+import type { RefCallback } from "react";
 import { priorities } from "./fields";
 import { CheckCircle2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui";
@@ -7,10 +8,11 @@ import { formatLocalDateTime } from "@/lib/date-time";
 import type { BusinessRequirement } from "@/lib/requirements-types";
 
 export function RequirementCard({
-  item, sourceTitle, canAI, canCopyStory, busy, pending, blocked,
+  item, titleRef, sourceTitle, canAI, canCopyStory, busy, pending, blocked,
   onDecisions, onEvidence, onEdit, onReview, onHistory, onSignOff, onCreateStory, onCopyStory, onRefine,
 }: {
   item: BusinessRequirement;
+  titleRef?: RefCallback<HTMLHeadingElement>;
   blocked: boolean;
   sourceTitle: string;
   canAI: boolean;
@@ -37,13 +39,13 @@ export function RequirementCard({
           <span className="font-mono text-ink-400">{item.reference}</span>
           <span className={`rounded-full px-2.5 py-1 font-medium ${item.status === "validated" ? "bg-moss-500/10 text-moss-700" : needsClarity ? "bg-amber-50 text-amber-800" : "bg-linen-200 text-ink-500"}`}>{status}</span>
         </div>
-        <h3 className="break-words text-lg font-semibold leading-6 text-ink-700">{item.title}</h3>
+        <h3 ref={titleRef} tabIndex={-1} className="scroll-mt-20 break-words rounded-md text-lg font-semibold leading-6 text-ink-700 lg:scroll-mt-5">{item.title}</h3>
         <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-500">{item.action || "The required capability still needs to be clarified."}</p>
         <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink-600"><strong className="font-medium">Business outcome:</strong> {item.benefit || "The expected business outcome still needs to be agreed."}</p>
         <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-400">
           <span>{item.actor || "Stakeholder to confirm"}</span>
           <span>{priorities[item.priority]}</span>
-          <span>{sourceTitle}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{sourceTitle}</span>
         </div>
         {deferred && <p className="text-sm text-ink-500">Preserved for future consideration. Change the priority to bring this requirement back into delivery scope.</p>}
         {!deferred && needsClarity && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
