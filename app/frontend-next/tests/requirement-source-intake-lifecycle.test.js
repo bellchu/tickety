@@ -12,6 +12,7 @@ function intake(client) {
   let finish, fail;
   const request = new Promise((resolve, reject) => { finish = resolve; fail = reject; });
   const dependencies = {
+    'lucide-react': { Plus: 'svg', ChevronUp: 'svg' },
     './BoundedText': loadComponentTs('requirements/BoundedText.tsx', {
       'react/jsx-runtime': require('react/jsx-runtime'), '@/lib/requirement-text': loadPureTs('requirement-text.ts'),
     }),
@@ -26,7 +27,13 @@ function intake(client) {
     './fields': { Field: 'label', inputStyle: '', panelStyle: '', kinds: {} },
   };
   const { SourceIntakeForm } = loadComponentTs('requirements/SourceIntakeForm.tsx', dependencies);
-  const render = () => { cursor = 0; return SourceIntakeForm({ workspaceId: 'w1', userId: 'owner', open: true, pending: '', onSave() {} }); };
+  const render = (options = {}) => {
+    cursor = 0;
+    return SourceIntakeForm({
+      workspaceId: 'w1', userId: 'owner', sourceCount: 1, unexploredCount: 1, open: true,
+      headingRef: { current: null }, pending: '', onSave() {}, ...options,
+    });
+  };
   return {
     render,
     get preparations() { return preparations; },
@@ -106,5 +113,59 @@ test('replacing unsaved source material waits for confirmation and cancellation 
     await form.finish(preview);
     assert.deepEqual(drafts.readRequirementSourceDraft(client, 'owner', 'w1'), preview);
     assert.equal(descendants(form.render(), 'textarea')[0].props.value, preview.content);
+  } finally { client.clear(); }
+});
+
+test('the first source always has a focus target and no redundant disclosure control', () => {
+  const client = new QueryClient();
+  try {
+    const form = intake(client);
+    for (const open of [true, false]) {
+      const headingRef = { current: null };
+      const tree = form.render({ open, headingRef, sourceCount: 0, unexploredCount: 0 });
+      const heading = descendants(tree, 'h2').find(node => node.props.children === 'Add supporting material');
+      assert.equal(heading.props.tabIndex, -1);
+      assert.equal(heading.props.ref, headingRef);
+      assert.equal(descendants(tree, 'button').filter(node => node.props['aria-controls']).length, 0);
+      assert.equal(descendants(tree, 'form').length, 1);
+    }
+  } finally { client.clear(); }
+});
+
+test('source disclosure exposes its state, retains unsaved work and restores the same editor', () => {
+  const client = new QueryClient();
+  let open = false;
+  try {
+    const form = intake(client);
+    for (const [expanded, label] of [[false, 'Add source'], [true, 'Hide form'], [false, 'Resume draft'], [true, 'Hide form']]) {
+      const tree = form.render({ open, onOpenChange: value => { open = value; } });
+      const toggle = descendants(tree, 'button').find(node => node.props['aria-controls']);
+      assert.equal(toggle.props['aria-expanded'], expanded);
+      assert.equal(toggle.props.children, label);
+      const region = descendants(tree, 'div').find(node => node.props.id === toggle.props['aria-controls']);
+      assert.equal(region.props.hidden, !expanded);
+      if (expanded) {
+        const field = descendants(region, 'textarea')[0];
+        field.props.onChange({ target: { value: 'Keep this source draft.' } });
+      }
+      toggle.props.onClick();
+    }
+    const closed = form.render({ open });
+    assert.ok(descendants(closed, 'p').some(node => node.props.children === 'Unsaved source draft'));
+    assert.equal(descendants(form.render(), 'textarea')[0].props.value, 'Keep this source draft.');
+  } finally { client.clear(); }
+});
+
+test('file and text fields describe their own limits', () => {
+  const client = new QueryClient();
+  try {
+    const tree = intake(client).render();
+    const file = descendants(tree, 'input').find(node => node.props.type === 'file');
+    const text = descendants(tree, 'textarea')[0];
+    for (const [field, hint] of [[file, '400 KB'], [text, '100,000 characters']]) {
+      const ids = field.props['aria-describedby'].split(' ');
+      const messages = ids.map(id => descendants(tree, 'p').find(node => node.props.id === id).props.children);
+      assert.ok(messages.join(' ').includes(hint));
+    }
   } finally { client.clear(); }
 });

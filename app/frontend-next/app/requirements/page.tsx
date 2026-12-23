@@ -9,7 +9,7 @@ import { requirementTextBounds } from "@/lib/requirement-text";
 import { parseRequirementCriteria } from "@/lib/requirement-criteria";
 import { requirementErrorMessage } from "@/lib/requirement-errors";
 
-import { Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardList, FileText, Plus, Sparkles, ArrowUpRight } from "lucide-react";
@@ -136,6 +136,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const [decisionScope, setDecisionScope] = useState("");
   const [decisionRequest, setDecisionRequest] = useState<{ id: string; includeRecorded?: boolean } | null>(null);
   const [questionSeed, setQuestionSeed] = useState<{ question: string; requirementId: string | null } | null>(null);
+  const sourceHeading = useRef<HTMLHeadingElement>(null);
   const [sourceFormOpen, setSourceFormOpen] = useState(() => Boolean(readRequirementSourceDraft(editorClient, userId, id)));
   const [sourceFocus, setSourceFocus] = useState<{ sourceId: string; quote: string; reference: string }>();
   const [sourceSearch, setSourceSearch] = useState("");
@@ -302,7 +303,10 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
 
   function followFocus() {
     if (focus.action === "decisions") { setDecisionScope(""); setDecisionRequest({ id: focus.decisionId }); setDecisionsOpen(true); }
-    else if (focus.action === "source") setSourceFormOpen(true);
+    else if (focus.action === "source") {
+      sourceHeading.current?.focus({ preventScroll: true });
+      sourceHeading.current?.scrollIntoView({ block: "start" });
+    }
     else if (focus.action === "deferred") { setFilter("deferred"); setSearch(""); setSourceFilter(""); }
     else if (focus.action === "questions") { setFilter("questions"); setSearch(focus.reference); setSourceFilter(""); }
     else if (focus.action === "review") signOff(focus.item);
@@ -323,8 +327,17 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     <ErrorMessage error={error} />{notice && <p role="status" className="text-sm text-moss-700">{notice}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
       <aside className="min-w-0 space-y-4" aria-label="Business context">
-        <div className="flex items-center justify-between"><div><h2 className="font-semibold text-ink-700">Context & evidence</h2><p className="mt-1 text-xs text-ink-400">{detail.sources.length} sources · {unexploredSourceCount} awaiting exploration</p></div><Button className="shrink-0 whitespace-nowrap" variant="ghost" size="sm" leadingIcon={<Plus size={14} />} onClick={() => setSourceFormOpen(!sourceFormOpen)}>Add</Button></div>
-        <SourceIntakeForm workspaceId={id} userId={userId} open={sourceFormOpen || detail.sources.length === 0} pending={pending} onSave={saveSource} />
+        <SourceIntakeForm
+          workspaceId={id}
+          userId={userId}
+          sourceCount={detail.sources.length}
+          unexploredCount={unexploredSourceCount}
+          headingRef={sourceHeading}
+          open={sourceFormOpen}
+          onOpenChange={setSourceFormOpen}
+          pending={pending}
+          onSave={saveSource}
+        />
         {detail.sources.length > 0 && <div className="space-y-2">
           <Field label="Find evidence by title"><input type="search" className={inputStyle} value={sourceSearch} onChange={event => setSourceSearch(event.target.value)} /></Field>
           <Field label="Filter evidence by type"><select className={inputStyle} value={sourceKindFilter} onChange={event => setSourceKindFilter(event.target.value as SourceKind | "")}><option value="">All source types</option>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
