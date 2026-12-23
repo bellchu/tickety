@@ -138,11 +138,12 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const [questionSeed, setQuestionSeed] = useState<{ question: string; requirementId: string | null } | null>(null);
   const sourceHeading = useRef<HTMLHeadingElement>(null);
   const [sourceFormOpen, setSourceFormOpen] = useState(() => Boolean(readRequirementSourceDraft(editorClient, userId, id)));
-  const [sourceFocus, setSourceFocus] = useState<{ sourceId: string; quote: string; reference: string }>();
+  const sourceFocusRequestRef = useRef<string | null>(null);
   const [sourceSearch, setSourceSearch] = useState("");
   const [sourceKindFilter, setSourceKindFilter] = useState<SourceKind | "">("");
   const [sourceReviewFilter, setSourceReviewFilter] = useState<SourceReviewFilter>("all");
-  const [sourceViewing, setSourceViewing] = useState("");
+  const [sourceView, setSourceView] = useState<{ id: string; focus?: { quote: string; reference: string } }>();
+  const sourceViewing = sourceView?.id ?? "";
   const [listWindow, setListWindow] = useState({ key: "", limit: 20 });
   const [order, setOrder] = useState<RequirementOrder>("recorded");
   const [filter, setFilter] = useState<RequirementFilter>("all");
@@ -186,8 +187,15 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
   const sourceQuery = sourceSearch.trim().toLocaleLowerCase();
   const unexploredSourceCount = useMemo(() => filterSources(detail?.sources || [], "", "", "unreviewed", sourceCounts).length, [detail?.sources, sourceCounts]);
   const visibleSources = useMemo(() => filterSources(detail?.sources || [], sourceQuery, sourceKindFilter, sourceReviewFilter, sourceCounts), [detail?.sources, sourceQuery, sourceKindFilter, sourceReviewFilter, sourceCounts]);
-  function revealSource(sourceId: string) {
-    setSourceSearch(""); setSourceKindFilter(""); setSourceReviewFilter("all"); setSourceViewing(sourceId);
+  function revealSource(sourceId: string, focus?: { quote: string; reference: string }) {
+    setSourceSearch("");
+    setSourceKindFilter("");
+    setSourceReviewFilter("all");
+    setSourceView({ id: sourceId, focus });
+  }
+  function jumpToSource(sourceId: string, focus?: { quote: string; reference: string }) {
+    sourceFocusRequestRef.current = sourceId;
+    revealSource(sourceId, focus);
   }
   const dirty = showForm && JSON.stringify([draft, criteria]) !== draftBaseline;
   const unsaved = dirty || Boolean(reviewing && reviewNote.trim());
@@ -311,7 +319,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     else if (focus.action === "questions") { setFilter("questions"); setSearch(focus.reference); setSourceFilter(""); }
     else if (focus.action === "review") signOff(focus.item);
     else if (focus.action === "capture") switchEditor(() => edit());
-    else if (focus.action === "gather") revealSource(focus.sourceId);
+    else if (focus.action === "gather") jumpToSource(focus.sourceId);
     else if (focus.action === "story") void run(focus.item.id, () => api.createRequirementStory(id, focus.item));
     else exportCurrentBrief();
   }
@@ -326,7 +334,15 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
     <DecisionLog decisionRequest={decisionRequest} onFindRequirements={requirementId => { setFilter("all"); setSourceFilter(""); setSearch(detail.requirements.find(item => item.id === requirementId)?.reference || ""); }} pending={Boolean(pending)} onPendingChange={setDecisionPending} scope={decisionScope} onScopeChange={setDecisionScope} workspaceId={id} userId={userId} requirements={detail.requirements} decisions={detail.decisions || []} open={decisionsOpen} onToggle={() => setDecisionsOpen(!decisionsOpen)} seed={questionSeed} onSeedUsed={() => setQuestionSeed(null)} onSaved={refreshSavedWorkspace} />
     <ErrorMessage error={error} />{notice && <p role="status" className="text-sm text-moss-700">{notice}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
-      <aside className="min-w-0 space-y-4" aria-label="Business context">
+      <aside
+        className="min-w-0 space-y-4 [&_:is(input,select,textarea,button,a)]:scroll-my-4 [&_:is(input,select,textarea,button,a)]:scroll-mt-24 lg:[&_:is(input,select,textarea,button,a)]:scroll-mt-8"
+        aria-label="Business context"
+        onFocus={event => {
+          if (event.target.matches(":is(input,select,textarea,button,a,pre):focus-visible")) {
+            event.target.scrollIntoView({ block: "nearest" });
+          }
+        }}
+      >
         <SourceIntakeForm
           workspaceId={id}
           userId={userId}
@@ -346,7 +362,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           {visibleSources.length === 0 && <Button size="sm" variant="ghost" onClick={() => { setSourceSearch(""); setSourceKindFilter(""); setSourceReviewFilter("all"); }}>Show all evidence</Button>}
         </div>}
         {visibleSources.map(item => <div key={item.id} className="space-y-3 rounded-xl border border-linen-400 bg-white p-4">
-          <button type="button" aria-expanded={sourceViewing === item.id} aria-controls={`source-content-${item.id}`} className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-clay-400" onClick={() => setSourceViewing(sourceViewing === item.id ? "" : item.id)}>
+          <button type="button" aria-expanded={sourceViewing === item.id} aria-controls={`source-content-${item.id}`} className="w-full rounded-md text-left focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={() => setSourceView(sourceViewing === item.id ? undefined : { id: item.id })}>
             <span className="text-[10px] font-semibold uppercase tracking-wide text-clay-700">{kinds[item.kind]}</span><h3 className="mt-1 text-sm font-semibold text-ink-700">{item.title}</h3>
             <p className="mt-1 text-xs text-ink-400">{sourceCounts.get(item.id) || 0} linked requirements</p>
             <span className="mt-2 inline-block text-xs font-medium text-clay-700 underline underline-offset-2">{sourceViewing === item.id ? "Hide source text" : "Read source text"}</span>
@@ -354,7 +370,27 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
           {item.context_reviewed_at && <p className="text-xs text-moss-700">Kept as background · {formatLocalDateTime(item.context_reviewed_at)} · {item.context_reviewed_by || "Former member"}</p>}
           {(!sourceCounts.has(item.id) || item.context_reviewed_at) && <div className="space-y-1"><Button size="sm" variant="ghost" pending={pending === `context-${item.id}`} disabled={Boolean(pending)} onClick={() => run(`context-${item.id}`, async () => { await api.reviewRequirementSourceContext(id, item.id, !item.context_reviewed_at); })}>{item.context_reviewed_at ? "Revisit source" : "Keep as background"}</Button><p className="text-xs text-ink-400">Background material stays available for future exploration and evidence.</p></div>}
           {Boolean(sourceCounts.get(item.id)) && <a href="#requirement-list" className="inline-block text-xs font-medium text-clay-700 underline underline-offset-2" onClick={() => { setSourceFilter(item.id); setFilter("all"); setSearch(""); }}>View linked requirements</a>}
-          <div id={`source-content-${item.id}`} hidden={sourceViewing !== item.id}>{sourceViewing === item.id && <><ErrorMessage error={evidence.error} />{evidence.isError && <Button type="button" size="sm" variant="secondary" pending={evidence.isFetching} disabled={Boolean(pending) || evidence.isFetching} onClick={() => evidence.refetch()}>Retry loading source</Button>}{evidence.isPending ? <p role="status" className="text-xs">Loading source…</p> : evidence.data?.content && <SourceExplorer userId={userId} workspaceId={id} sourceId={item.id} key={item.id} content={evidence.data.content} focus={sourceFocus?.sourceId === item.id ? sourceFocus : undefined} canAI={canAI} busy={Boolean(pending)} onCapture={excerpt => captureFromSource(item.id, excerpt)} onExplore={excerpt => run(`gather-${item.id}`, async () => { setGathered(null); setGathered(await api.gatherRequirements(id, item.id, excerpt)); }, undefined, false)} />}</>}</div>
+          <div id={`source-content-${item.id}`} hidden={sourceViewing !== item.id}>
+            {sourceViewing === item.id && <SourceExplorer
+              userId={userId}
+              workspaceId={id}
+              sourceId={item.id}
+              title={item.title}
+              content={evidence.data?.content}
+              loading={evidence.isFetching}
+              error={evidence.error}
+              onRetry={() => evidence.refetch()}
+              focus={sourceView?.focus}
+              focusRequestRef={sourceFocusRequestRef}
+              canAI={canAI}
+              busy={Boolean(pending)}
+              onCapture={excerpt => captureFromSource(item.id, excerpt)}
+              onExplore={excerpt => run(`gather-${item.id}`, async () => {
+                setGathered(null);
+                setGathered(await api.gatherRequirements(id, item.id, excerpt));
+              }, undefined, false)}
+            />}
+          </div>
           <div className="flex flex-wrap gap-1"><Button size="sm" variant="ghost" disabled={Boolean(pending)} onClick={() => captureFromSource(item.id)}>Link a requirement</Button>
             {canAI && <Button size="sm" variant="secondary" leadingIcon={<Sparkles size={13} />} pending={pending === `gather-${item.id}`} disabled={Boolean(pending)} onClick={() => run(`gather-${item.id}`, async () => { setGathered(null); setGathered(await api.gatherRequirements(id, item.id)); }, undefined, false)}>Explore with AI</Button>}
           </div>
@@ -431,7 +467,7 @@ function Workspace({ id, userId, canAI, onBack }: { id: string; userId: string; 
         {search.trim() && <p role="status" className="text-xs text-ink-500">{visibleItems.length} matching requirements · Searches include evidence, acceptance criteria and user stories.</p>}
         {displayedItems.map(row => <RequirementCard key={row.id} item={row} blocked={blockedIds.has(row.id)} sourceTitle={sourceNames.get(row.source_id) || "Source unavailable"} canAI={canAI} canCopyStory={canDeliverSnapshot} busy={Boolean(pending)} pending={pending}
           onDecisions={() => { setDecisionScope(row.id); setDecisionsOpen(true); }}
-          onEvidence={() => { revealSource(row.source_id); setSourceFocus({ sourceId: row.source_id, quote: row.evidence_quote, reference: row.reference }); }}
+          onEvidence={() => jumpToSource(row.source_id, { quote: row.evidence_quote, reference: row.reference })}
           onEdit={() => switchEditor(() => edit(row))}
           onHistory={() => setHistoryItem(row.id)}
           onReview={() => run(`review-${row.id}`, async () => { setAssistance(null); setAssistance({ item: row, result: await api.assistRequirement(id, row, "review") }); }, undefined, false)}
